@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-src https: http:; base-uri 'none'"
+    />
+    <title>Lume</title>
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="vendor/icons.js"></script>
+    <script defer src="glass.js"></script>
+    <script defer src="browser.js"></script>
+  </head>
+  <body>
+    <svg id="filters" width="0" height="0" aria-hidden="true">
+      <defs></defs>
+    </svg>
+    <div id="backdrop"></div>
+    <div id="tint"></div>
+    <div id="layout">
+      <aside>
+        <div id="list"></div>
+        <div id="rail"></div>
+        <div id="resize"></div>
+      </aside>
+      <main>
+        <header>
+          <div id="left"></div>
+          <div id="center">
+            <div id="field" class="glass">
+              <button data-do="page" id="page" title="Меню страницы"></button>
+              <input
+                aria-label="Адрес и поиск"
+                id="address"
+                spellcheck="false"
+                autocomplete="off"
+                placeholder="Поиск или адрес сайта"
+              />
+              <button id="refresh" data-do="reload"></button>
+              <i id="progress"></i>
+            </div>
+          </div>
+          <div id="right"></div>
+        </header>
+        <div id="row"></div>
+        <div id="favbar"></div>
+        <div id="stage">
+          <div id="home"></div>
+          <div id="error" hidden></div>
+          <div id="reader" hidden></div>
+          <div id="find" class="glass" hidden></div>
+        </div>
+      </main>
+    </div>
+    <div id="lights">
+      <button title="Закрыть" data-do="quit">×</button
+      ><button title="Свернуть" data-do="min">−</button
+      ><button title="Развернуть" data-do="max">+</button>
+    </div>
+    <div id="popover" class="glass" hidden></div>
+    <div id="hover" class="glass" hidden></div>
+    <div id="overview" hidden></div>
+    <div id="status" hidden></div>
+    <div id="toast" hidden></div>
+  </body>
+</html>

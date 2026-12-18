@@ -1,0 +1,2234 @@
+"use strict";
+const $ = (id) => document.getElementById(id),
+  call = window.desktop.call,
+  body = document.body;
+const esc = (v) =>
+  String(v ?? "").replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        c
+      ],
+  );
+const ico = (name, size = 18) =>
+  '<svg width="' +
+  size +
+  '" height="' +
+  size +
+  '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+  (icons[name] || icons.Globe) +
+  "</svg>";
+const button = (act, name, label, cl = "", size = 18) =>
+  '<button class="' +
+  cl +
+  '" data-do="' +
+  act +
+  '" title="' +
+  esc(label) +
+  '" aria-label="' +
+  esc(label) +
+  '">' +
+  ico(name, size) +
+  "</button>";
+const glass = (content) => '<div class="glass group">' + content + "</div>";
+const http = (url) => typeof url === "string" && /^https?:\/\//i.test(url);
+const host = (url) => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+};
+const engines = {
+  Google: "https://www.google.com/search?q=",
+  Яндекс: "https://yandex.ru/search/?text=",
+  DuckDuckGo: "https://duckduckgo.com/?q=",
+  Bing: "https://www.bing.com/search?q=",
+};
+const presets = [
+  ["Google", "google.com"],
+  ["YouTube", "youtube.com"],
+  ["Яндекс", "yandex.ru"],
+  ["Википедия", "wikipedia.org"],
+  ["GitHub", "github.com"],
+  ["Telegram", "telegram.org"],
+  ["VK", "vk.com"],
+  ["Reddit", "reddit.com"],
+].map(([title, domain]) => ({
+  title,
+  url: "https://" + domain + "/",
+  fav: true,
+}));
+const wallpapers = {
+  coast: "Побережье",
+  lake: "Озеро",
+  wave: "Океан",
+  fern: "Папоротник",
+  aurora: "Аврора",
+};
+const address = $("address"),
+  pop = $("popover"),
+  stage = $("stage");
+let env,
+  prefs,
+  bookmarks,
+  later,
+  historyList,
+  stats,
+  tabs = [],
+  closed = [],
+  groups = ["Вкладки"],
+  group = "Вкладки",
+  active,
+  seq = 0,
+  downloads = [],
+  anchor,
+  type = "",
+  choices = [],
+  choice = -1,
+  drag,
+  hoverTimer,
+  sleepTimer,
+  notification,
+  sessionTimer,
+  selected,
+  editTarget;
+const current = () =>
+  tabs
+    .filter((t) => t.group === group)
+    .sort((a, b) => Number(b.pinned) - Number(a.pinned));
+const currentView = () => (active?.ready ? active.view : null);
+const searchURL = (q) => engines[prefs.engine] + encodeURIComponent(q);
+function parse(q) {
+  q = q.trim();
+  // Never send rejected URLs, embedded credentials or local paths to search.
+  if (
+    !q ||
+    /^(?:[a-z]:[\\/]|\\\\|(?:file|data|javascript|vbscript|chrome|devtools|lume|about|blob|ftp|mailto):)/i.test(
+      q,
+    )
+  )
+    return "";
+  const explicit = /^https?:/i.test(q);
+  if (explicit && !/^https?:\/\/[^\s/?#]+(?:[/?#]|$)/i.test(q)) return "";
+  if (
+    explicit ||
+    (/^[^/?#]*@/.test(q) && !/\s/.test(q)) ||
+    (!/\s/.test(q) &&
+      (/^(?:localhost(?:[:/]|$)|\[::1\])/i.test(q) ||
+        /^[^/:?#]+\.[^/:?#]+/.test(q)))
+  ) {
+    const prefix = explicit
+      ? ""
+      : /^(localhost|127\.|\[::1\])/i.test(q)
+        ? "http://"
+        : "https://";
+    const url = URL.parse(prefix + q);
+    if (
+      !url ||
+      /%20/i.test(url.hostname) ||
+      url.username ||
+      url.password ||
+      !http(url.href)
+    )
+      return "";
+    return url.href;
+  }
+  return searchURL(q);
+}
+function mark(t, size = 20) {
+  const h = host(t.url);
+  if (!t.url) return ico(env.private ? "Glasses" : "Compass", size);
+  const domain = [
+    ...presets.map((x) => host(x.url)),
+    "duckduckgo.com",
+    "openai.com",
+    "mail.google.com",
+  ].find((d) => h === d || h.endsWith("." + d));
+  if (domain || t.icon)
+    return (
+      '<img class="icon" width="' +
+      size +
+      '" height="' +
+      size +
+      '" alt="" src="' +
+      esc(domain ? "assets/" + domain + ".png" : t.icon) +
+      '">'
+    );
+  return (
+    '<b class="monogram" style="--size:' +
+    size +
+    "px;--hue:" +
+    ((h.charCodeAt(0) * 19 + h.length * 42) % 360) +
+    '">' +
+    esc((h[0] || "?").toUpperCase()) +
+    "</b>"
+  );
+}
+function toast(msg) {
+  $("toast").textContent = msg;
+  $("toast").hidden = false;
+  clearTimeout(notification);
+  notification = setTimeout(() => ($("toast").hidden = true), 2150);
+}
+function save(key) {
+  const value = { bookmarks, later, history: historyList, stats, prefs }[key];
+  call("save", key, value);
+}
+function snapshot() {
+  if (!prefs?.restore || env.private) return;
+  const items = tabs.map(({ title, url, id, pinned, group, muted }) => ({
+    title,
+    url,
+    id,
+    pinned,
+    group,
+    muted,
+  }));
+  call("save", "session", { items, active: active?.id, groups });
+}
+function remember() {
+  clearTimeout(sessionTimer);
+  if (prefs.restore && !env.private) sessionTimer = setTimeout(snapshot, 170);
+}
+function getPrefs(p) {
+  return {
+    theme: "system",
+    layout: "vertical",
+    width: 84,
+    wall: "coast",
+    engine: "Google",
+    block: true,
+    gpc: false,
+    restore: true,
+    dark: false,
+    exceptions: [],
+    glass: true,
+    tint: true,
+    report: true,
+    favorites: true,
+    recent: true,
+    bar: false,
+    fullURL: false,
+    sleep: 0,
+    ...p,
+  };
+}
+function theme() {
+  const dark =
+    prefs.theme === "dark" ||
+    (prefs.theme === "system" &&
+      matchMedia("(prefers-color-scheme: dark)").matches);
+  body.classList.toggle("dark", dark || env.private);
+  body.classList.toggle("private", env.private);
+  body.classList.toggle("plain", !prefs.glass);
+  body.classList.toggle("start", !active?.url);
+  body.classList.toggle("wide", prefs.width >= 144);
+  body.dataset.layout = prefs.layout;
+  body.style.setProperty("--rail", prefs.width + "px");
+  const wall = env.private ? "aurora" : prefs.wall;
+  $("backdrop").style.backgroundImage =
+    wall === "aurora"
+      ? "radial-gradient(ellipse at 85% 10%,#fdab92,transparent 58%),radial-gradient(ellipse at 10% 90%,#5b42bc,transparent 58%),linear-gradient(135deg,#9ecfea,#214b8d)"
+      : 'url("' +
+        (wall === "custom" ? prefs.photo : "assets/" + wall + ".jpg") +
+        '")';
+  $("tint").style.backgroundImage =
+    prefs.glass && prefs.tint && active?.tint
+      ? 'url("' + active.tint + '")'
+      : "none";
+}
+function apply() {
+  save("prefs");
+  remember();
+  render();
+  if (type === "settings" || type === "custom" || type === "page") {
+    const top = pop.scrollTop;
+    panel(type, anchor);
+    pop.scrollTop = top;
+  }
+}
+function addTab(url = "", inBackground = false, props = {}) {
+  const t = {
+    id: ++seq,
+    title: url ? host(url) : "Начальная страница",
+    group,
+    url,
+    muted: false,
+    pinned: false,
+    visited: Date.now(),
+    ...props,
+  };
+  tabs.push(t);
+  if (!inBackground) select(t);
+  else {
+    if (url) mount(t);
+    renderTabs();
+    remember();
+  }
+  return t;
+}
+async function rememberPreview(t) {
+  if (!t?.ready || t.error || t.previewing || !t.view) return;
+  const url = t.url;
+  t.previewing = true;
+  try {
+    const pic = await call("preview", t.view.getWebContentsId());
+    if (pic && t.url === url) t.preview = pic;
+  } catch {
+  } finally {
+    t.previewing = false;
+  }
+}
+function select(t) {
+  if (!t) return;
+  dismiss();
+  closeFind();
+  $("reader").hidden = true;
+  $("overview").hidden = true;
+  address.blur();
+  if (active?.view && active !== t) {
+    active.visited = Date.now();
+    active.view.classList.remove("visible");
+  }
+  group = t.group;
+  active = t;
+  t.visited = Date.now();
+  if (t.url && !t.view) mount(t);
+  if (t.view) {
+    t.view.classList.add("visible");
+    if (t.ready) {
+      t.view.focus();
+      setTimeout(() => tint(t), 150);
+    }
+  }
+  render();
+  remember();
+}
+function release(t) {
+  clearTimeout(t.previewTimer);
+  if (t.view) {
+    const v = t.view;
+    t.ready = false;
+    t.view = null;
+    v.remove();
+  }
+}
+function closeTab(t, record = true) {
+  if (!t) return;
+  const arr = current(),
+    idx = arr.indexOf(t);
+  if (record && t.url)
+    closed = [
+      {
+        url: t.url,
+        title: t.title,
+        group: t.group,
+        pinned: t.pinned,
+        muted: t.muted,
+      },
+      ...closed,
+    ].slice(0, 28);
+  release(t);
+  tabs = tabs.filter((x) => x !== t);
+  if (t === active) {
+    select(arr[idx + 1] || arr[idx - 1] || addTab("", true));
+  } else {
+    renderTabs();
+    remember();
+  }
+}
+function navigate(url, t = active) {
+  if (!t || !http(url)) return;
+  dismiss();
+  address.blur();
+  closeFind();
+  $("reader").hidden = true;
+  t.error = null;
+  t.forward = null;
+  // Keep the current origin visible until the new document commits.
+  if (!t.ready) {
+    t.url = url;
+    t.title = host(url);
+  }
+  t.loading = true;
+  t.icon = null;
+  t.tint = null;
+  t.preview = null;
+  if (t.ready) {
+    t.view.loadURL(url).catch(() => {});
+  } else {
+    release(t);
+    mount(t);
+  }
+  render();
+  remember();
+}
+function failed(t, msg) {
+  t.error = msg;
+  t.loading = false;
+  if (t === active) {
+    stateControls();
+    errors();
+  }
+  renderTabs();
+}
+function errors() {
+  $("error").hidden = !active.error;
+  if (active.error)
+    $("error").innerHTML =
+      "<div>" +
+      ico("Globe", 60) +
+      "<h2>Не удалось открыть страницу</h2><p>" +
+      esc(host(active.url)) +
+      " · " +
+      esc(active.error) +
+      '</p><button class="blue" data-do="retry">Повторить</button></div>';
+}
+function historyEntry(t) {
+  if (env.private || !http(t.url) || t.error) return;
+  historyList = [
+    { url: t.url, title: t.title, date: Date.now() },
+    ...historyList.filter((h) => h.url !== t.url),
+  ].slice(0, 1800);
+  save("history");
+}
+function adaptive(t) {
+  if (!t.ready) return;
+  const on = prefs.dark && !prefs.exceptions.includes(host(t.url));
+  if (!on && !t.adapted) return;
+  t.adapted = on;
+  call("dark", t.view.getWebContentsId(), on)
+    .catch(() => {})
+    .then(() => setTimeout(() => tint(t), 200));
+}
+async function tint(t) {
+  if (
+    t !== active ||
+    !prefs.tint ||
+    !t.ready ||
+    t.error ||
+    t.capturing ||
+    !prefs.glass
+  )
+    return;
+  t.capturing = true;
+  try {
+    const url = t.url,
+      pic = await call("tint", t.view.getWebContentsId(), t.view.clientWidth);
+    if (pic && t.url === url && t === active) {
+      t.tint = pic;
+      theme();
+    }
+  } catch {
+  } finally {
+    t.capturing = false;
+  }
+}
+function mount(t) {
+  const v = document.createElement("webview");
+  t.view = v;
+  t.loading = true;
+  t.ready = false;
+  t.adapted = false;
+  t.error = null;
+  v.setAttribute("partition", env.partition);
+  v.setAttribute("allowpopups", "");
+  v.setAttribute(
+    "webpreferences",
+    "contextIsolation=yes,sandbox=yes,nodeIntegration=no",
+  );
+  v.className = t === active ? "visible" : "";
+  v.src = t.url;
+  const on = (name, fn) =>
+    v.addEventListener(name, (e) => {
+      if (t.view === v) fn(e);
+    });
+  on("did-start-loading", () => {
+    t.loading = true;
+    renderTabs();
+    if (active === t) stateControls();
+  });
+  on("did-start-navigation", (e) => {
+    if (e.isMainFrame && !e.isInPlace) {
+      t.error = null;
+      t.adapted = false;
+      t.preview = null;
+      t.icon = null;
+      if (t === active) {
+        $("reader").hidden = true;
+        closeFind();
+        errors();
+      }
+    }
+  });
+  function locationChanged(e) {
+    if (http(e.url)) {
+      t.url = e.url;
+      t.title = v.getTitle() || host(t.url);
+      if (t === active) stateControls();
+      renderTabs();
+      remember();
+    }
+  }
+  on("did-navigate", locationChanged);
+  on("did-navigate-in-page", (e) => {
+    if (e.isMainFrame) {
+      locationChanged(e);
+      historyEntry(t);
+    }
+  });
+  on("dom-ready", () => {
+    t.ready = true;
+    v.setAudioMuted(t.muted);
+    adaptive(t);
+    if (t === active) stateControls();
+  });
+  on("did-stop-loading", () => {
+    t.loading = false;
+    if (!t.error && http(v.getURL())) {
+      t.url = v.getURL();
+      t.title = v.getTitle() || host(t.url);
+      historyEntry(t);
+      remember();
+      setTimeout(() => tint(t), 120);
+      clearTimeout(t.previewTimer);
+      t.previewTimer = setTimeout(() => {
+        if (t === active) rememberPreview(t);
+      }, 620);
+    }
+    renderTabs();
+    if (active === t) {
+      errors();
+      stateControls();
+    }
+  });
+  on("page-title-updated", (e) => {
+    t.title = e.title.slice(0, 500) || host(t.url);
+    renderTabs();
+    if (active === t) document.title = t.title + " — Lume";
+    remember();
+  });
+  on("page-favicon-updated", async (e) => {
+    if (!e.favicons?.length) return;
+    const url = t.url;
+    const icon = await call("icon", v.getWebContentsId(), e.favicons[0]).catch(
+      () => null,
+    );
+    if (icon && url === t.url && t.view === v) {
+      t.icon = icon;
+      renderTabs();
+    }
+  });
+  on("did-fail-load", (e) => {
+    if (e.isMainFrame && e.errorCode !== -3) {
+      if (http(e.validatedURL)) {
+        t.url = e.validatedURL;
+        t.title = host(t.url);
+      }
+      failed(t, e.errorDescription || "Ошибка соединения");
+    }
+  });
+  on("render-process-gone", () => {
+    release(t);
+    failed(t, "Процесс вкладки остановлен");
+  });
+  on("media-started-playing", () => {
+    t.sound = true;
+    renderTabs();
+  });
+  on("media-paused", () => {
+    t.sound = false;
+    renderTabs();
+  });
+  on("found-in-page", (e) => {
+    if (t === active && $("count"))
+      $("count").textContent =
+        e.result.activeMatchOrdinal + " / " + e.result.matches;
+  });
+  on("update-target-url", (e) => {
+    if (t === active) {
+      $("status").textContent = e.url;
+      $("status").hidden = !e.url;
+    }
+  });
+  on("focus", () => {
+    dismiss();
+    $("hover").hidden = true;
+  });
+  on("close", () => closeTab(t));
+  stage.appendChild(v);
+}
+function renderTabs() {
+  if (!active) return;
+  const arr = current();
+  const mode = prefs.layout;
+  const tab = (t) =>
+    '<div class="tab ' +
+    (active === t ? "chosen " : "") +
+    (t.pinned ? "pinned " : "") +
+    (t.loading ? "loading" : "") +
+    '" data-tab="' +
+    t.id +
+    '" draggable="true" role="button" aria-label="' +
+    esc(t.title) +
+    '"><span class="tabIcon">' +
+    (t.loading ? '<i class="spinner"></i>' : mark(t, 19)) +
+    '</span><span class="tabTitle">' +
+    esc(t.title) +
+    "</span>" +
+    (t.pinned ? ico("Pin", 13) : "") +
+    (t.sound || t.muted
+      ? button("mute", t.muted ? "VolumeX" : "Volume2", "Звук", "audio", 14)
+      : "") +
+    button("x", "X", "Закрыть вкладку", "close", 13) +
+    "</div>";
+  const ordered = arr;
+  const html = ordered.map(tab).join("");
+  const list = $("list");
+  const title =
+    group === "Вкладки"
+      ? arr.length +
+        " " +
+        (new Intl.PluralRules("ru").select(arr.length) === "one"
+          ? "вкладка"
+          : new Intl.PluralRules("ru").select(arr.length) === "few"
+            ? "вкладки"
+            : "вкладок")
+      : group;
+  list.innerHTML =
+    mode === "vertical"
+      ? '<button class="groupname" data-do="groups">' +
+        esc(title) +
+        ico("ChevronDown", 14) +
+        "</button>" +
+        html +
+        '<button class="add" data-do="new" title="Новая вкладка">' +
+        ico("Plus", 19) +
+        "<span>Новая вкладка</span></button>"
+      : "";
+  $("row").innerHTML =
+    mode === "separate" && (arr.length > 1 || prefs.always) ? html : "";
+  $("row").hidden = !$("row").innerHTML;
+  if (mode === "compact") {
+    for (const el of $("center").querySelectorAll(".tab")) el.remove();
+    const i = ordered.indexOf(active);
+    $("field").insertAdjacentHTML(
+      "beforebegin",
+      ordered.slice(0, i).map(tab).join(""),
+    );
+    $("center").insertAdjacentHTML(
+      "beforeend",
+      ordered
+        .slice(i + 1)
+        .map(tab)
+        .join(""),
+    );
+  }
+}
+function controls() {
+  $("left").innerHTML =
+    glass(
+      button("sidebar", "PanelLeft", "Боковое меню") +
+        button("groups", "ChevronDown", "Группы вкладок", "small", 14),
+    ) +
+    (env.private
+      ? glass(button("private", "Glasses", "Частный доступ"))
+      : env.profiles.length > 1
+        ? glass(
+            button(
+              "profiles",
+              "UserRound",
+              env.profiles.find((p) => p.id === env.id).name,
+            ),
+          )
+        : "") +
+    glass(
+      button("back", "ChevronLeft", "Назад (Alt+←)") +
+        button("forward", "ChevronRight", "Вперёд (Alt+→)"),
+    );
+  $("right").innerHTML =
+    glass(
+      button("downloads", "CircleArrowDown", "Загрузки (Ctrl+J)", "dl") +
+        button("share", "Share", "Поделиться") +
+        button("new", "Plus", "Новая вкладка (Ctrl+T)", "", 21) +
+        button("overview", "Copy", "Обзор вкладок"),
+    ) + glass(button("menu", "Ellipsis", "Меню"));
+  $("rail").innerHTML =
+    button("bookmarks", "BookOpen", "Закладки") +
+    button("history", "History", "История") +
+    button("settings", "Settings", "Настройки");
+  stateControls();
+}
+function stateControls() {
+  const t = active,
+    v = currentView();
+  if (document.activeElement !== address)
+    address.value = t.url ? (prefs.fullURL ? t.url : host(t.url)) : "";
+  address.placeholder = env.private
+    ? "Частный поиск или адрес сайта"
+    : "Поиск или адрес сайта";
+  $("page").innerHTML = ico(
+    t.url
+      ? t.url.startsWith("http:")
+        ? "TriangleAlert"
+        : "TextAlignStart"
+      : "Search",
+    16,
+  );
+  $("page").title = t.url.startsWith("http:")
+    ? "Незащищённое соединение"
+    : "Меню страницы";
+  $("refresh").innerHTML = ico(t.loading ? "X" : "RotateCw", 16);
+  $("refresh").title = t.loading ? "Остановить" : "Обновить";
+  $("refresh").style.visibility = t.url ? "visible" : "hidden";
+  $("progress").className = t.loading ? "run" : "";
+  document.querySelector("[data-do=back]").disabled = !v?.canGoBack() && !t.url;
+  document.querySelector("[data-do=forward]").disabled =
+    !v?.canGoForward() && !t.forward;
+  document.title = (t.title || "Начальная страница") + " — Lume";
+  document.querySelector(".dl").classList.toggle(
+    "busy",
+    downloads.some((d) => ["starting", "progressing"].includes(d.status)),
+  );
+}
+function favMarkup(x, i, bar = false) {
+  return (
+    '<button class="' +
+    (bar ? "barItem" : "favorite") +
+    '" data-do="fav" data-index="' +
+    i +
+    '" title="' +
+    esc(x.url) +
+    '">' +
+    (bar
+      ? mark(x, 15)
+      : '<span class="tile glass">' + mark(x, 39) + "</span>") +
+    "<span>" +
+    esc(x.title) +
+    "</span></button>"
+  );
+}
+function readArticle(article, url) {
+  $("reader").innerHTML =
+    "<article>" +
+    button("reader", "X", "Закрыть", "endReader") +
+    "<small>" +
+    esc(host(url)) +
+    "</small><h1>" +
+    esc(article.title) +
+    "</h1><em>" +
+    esc(article.by) +
+    "</em><div>" +
+    esc(article.text.trim().replace(/\n\s*\n/g, "\n\n")) +
+    "</div></article>";
+  $("reader").hidden = false;
+  $("reader").scrollTop = 0;
+}
+function start() {
+  const fav = bookmarks.filter((x) => x.fav);
+  $("favbar").hidden = !prefs.bar;
+  $("favbar").innerHTML = prefs.bar
+    ? fav.map((x, i) => favMarkup(x, i, true)).join("")
+    : "";
+  $("home").hidden = !!active.url;
+  if (active.url) {
+    $("home").replaceChildren();
+    return;
+  }
+  const count = Object.values(stats).reduce((n, x) => n + x, 0);
+  const section = (title, content, act) =>
+    "<section><h2>" +
+    title +
+    (act ? button(act, "ChevronRight", "Все", "", 21) : "") +
+    "</h2>" +
+    content +
+    "</section>";
+  let content = "";
+  if (env.private)
+    content =
+      '<div class="privateintro">' +
+      ico("Glasses", 62) +
+      "<h2>Частный доступ</h2><p>История и вкладки этого окна не сохраняются. Скачанные файлы останутся на устройстве.</p></div>";
+  if (prefs.favorites)
+    content += section(
+      "Избранное",
+      '<div class="favorites">' +
+        fav.map((x, i) => favMarkup(x, i)).join("") +
+        '<button class="favorite" data-do="addFav"><span class="tile glass plus">' +
+        ico("Plus", 30) +
+        "</span><span>Добавить</span></button></div>",
+    );
+  if (prefs.report)
+    content += section(
+      "Отчёт о конфиденциальности",
+      '<button class="report glass" data-do="privacy">' +
+        ico(prefs.block ? "ShieldHalf" : "ShieldOff", 34) +
+        "<strong>" +
+        count +
+        "</strong><span>" +
+        (prefs.block
+          ? count
+            ? "Запросы к известным трекерам, которые заблокировал Lume."
+            : "Защита включена. Пока не обнаружено запросов к известным трекерам."
+          : "Блокировка трекеров выключена.") +
+        "</span>" +
+        ico("ChevronRight", 18) +
+        "</button>",
+    );
+  if (prefs.recent && !env.private && historyList.length)
+    content += section(
+      "Недавно посещённые",
+      '<div class="recents">' +
+        historyList
+          .slice(0, 4)
+          .map(
+            (h, i) =>
+              '<button class="glass" data-do="recent" data-index="' +
+              i +
+              '">' +
+              mark(h, 24) +
+              "<span>" +
+              esc(h.title) +
+              "</span></button>",
+          )
+          .join("") +
+        "</div>",
+      "history",
+    );
+  if (later.length)
+    content += section(
+      "Список для чтения",
+      '<div class="recents">' +
+        later
+          .slice(0, 4)
+          .map(
+            (x, i) =>
+              '<button class="glass" data-do="readlink" data-index="' +
+              i +
+              '">' +
+              mark(x, 23) +
+              "<span>" +
+              esc(x.title) +
+              "</span></button>",
+          )
+          .join("") +
+        "</div>",
+      "laterList",
+    );
+  $("home").innerHTML =
+    '<div class="homeinner">' +
+    content +
+    "</div>" +
+    button(
+      "custom",
+      "SlidersHorizontal",
+      "Изменить начальную страницу",
+      "glass customize",
+      21,
+    );
+}
+function render() {
+  theme();
+  fitWindow();
+  $("status").hidden = true;
+  for (const t of tabs) t.view?.classList.toggle("visible", t === active);
+  if (prefs.layout !== "compact")
+    for (const el of $("center").querySelectorAll(".tab")) el.remove();
+  renderTabs();
+  controls();
+  start();
+  errors();
+  document
+    .querySelector(".tab.chosen")
+    ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  if (prefs.layout === "compact")
+    $("field").scrollIntoView({ block: "nearest", inline: "nearest" });
+  observeGlass();
+}
+function dismiss() {
+  pop.hidden = true;
+  type = "";
+  pop.replaceChildren();
+  $("hover").hidden = true;
+  clearTimeout(hoverTimer);
+}
+function position() {
+  if (pop.hidden) return;
+  const r = anchor?.isConnected
+    ? anchor.getBoundingClientRect()
+    : anchor?.x != null
+      ? anchor
+      : { left: innerWidth / 2 - pop.offsetWidth / 2, bottom: 68, top: 68 };
+  const left =
+    type === "suggest"
+      ? $("field").getBoundingClientRect().left +
+        ($("field").clientWidth - pop.offsetWidth) / 2
+      : Math.min(r.left, innerWidth - pop.offsetWidth - 10);
+  pop.style.left =
+    Math.max(10, Math.min(left, innerWidth - pop.offsetWidth - 10)) + "px";
+  pop.style.top =
+    Math.max(8, Math.min(r.bottom + 6, innerHeight - pop.offsetHeight - 10)) +
+    "px";
+}
+function show(key, el, html, cl = "") {
+  if (el?.isConnected)
+    el = { ...el.getBoundingClientRect().toJSON(), button: el };
+  type = key;
+  anchor = el;
+  pop.className = "glass " + cl;
+  pop.hidden = false;
+  pop.innerHTML = html;
+  pop.scrollTop = 0;
+  position();
+  glassObserver.observe(pop);
+  lens(pop);
+}
+const line = "<hr>";
+const item = (act, icon, title, hint = "", disabled = false) =>
+  '<button class="item" data-do="' +
+  act +
+  '" ' +
+  (disabled ? "disabled" : "") +
+  ">" +
+  ico(icon, 17) +
+  "<span>" +
+  esc(title) +
+  "</span><small>" +
+  esc(hint) +
+  "</small></button>";
+const head = (t) =>
+  '<div class="heading"><strong>' +
+  esc(t) +
+  "</strong>" +
+  button("dismiss", "X", "Закрыть", "", 16) +
+  "</div>";
+const sub = (t) => '<div class="sub">' + esc(t) + "</div>";
+const toggle = (key, icon, title) =>
+  '<button class="item setting" data-do="toggle:' +
+  key +
+  '" role="switch" aria-checked="' +
+  !!prefs[key] +
+  '">' +
+  ico(icon, 17) +
+  "<span>" +
+  esc(title) +
+  '</span><i class="switch"></i></button>';
+const empty = (t) => '<p class="empty">' + esc(t) + "</p>";
+const textField = (id, value, placeholder) =>
+  '<input class="text" id="' +
+  id +
+  '" value="' +
+  esc(value) +
+  '" placeholder="' +
+  esc(placeholder) +
+  '" autocomplete="off">';
+function panel(key, el) {
+  const t = active,
+    site = host(t.url),
+    off = !t.url,
+    book = bookmarks.some((x) => x.url === t.url);
+  let html = "",
+    cl = "",
+    focus;
+  const section = (label, list, prop, describe = (x) => x) =>
+    sub(label) +
+    '<div class="seg">' +
+    list
+      .map(
+        (x) =>
+          '<button data-do="set:' +
+          prop +
+          ":" +
+          x +
+          '" class="' +
+          (prefs[prop] === x ? "on" : "") +
+          '">' +
+          esc(describe(x)) +
+          "</button>",
+      )
+      .join("") +
+    "</div>";
+  switch (key) {
+    case "menu":
+      html =
+        item("new", "Plus", "Новая вкладка", "Ctrl+T") +
+        item("window", "Square", "Новое окно", "Ctrl+N") +
+        item("private", "Glasses", "Частное окно", "Ctrl+Shift+N") +
+        item(
+          "undo",
+          "RotateCw",
+          "Вернуть вкладку",
+          "Ctrl+Shift+T",
+          !closed.length,
+        ) +
+        line +
+        item(
+          "profiles",
+          "CircleUserRound",
+          env.private
+            ? "Частный доступ"
+            : env.profiles.find((x) => x.id === env.id).name,
+          "Профили",
+          env.private,
+        ) +
+        item("groups", "Folder", "Группы вкладок") +
+        item("bookmarks", "BookOpen", "Закладки", "Ctrl+B") +
+        item("laterList", "Glasses", "Список для чтения") +
+        item("history", "History", "История", "Ctrl+H") +
+        item("downloads", "CircleArrowDown", "Загрузки", "Ctrl+J") +
+        line +
+        item("find", "Search", "Найти на странице", "Ctrl+F", off) +
+        item("print", "Printer", "Печать", "Ctrl+P", off) +
+        item("full", "Maximize", "Во весь экран", "F11") +
+        item("dev", "Wrench", "Инструменты разработчика", "F12", off) +
+        line +
+        item("settings", "Settings", "Настройки", "Ctrl+,");
+      break;
+    case "settings":
+      cl = "large";
+      html =
+        head("Настройки") +
+        section(
+          "Расположение вкладок",
+          ["vertical", "separate", "compact"],
+          "layout",
+          (x) =>
+            ({ vertical: "Слева", separate: "Отдельно", compact: "Компактно" })[
+              x
+            ],
+        ) +
+        section(
+          "Оформление",
+          ["system", "light", "dark"],
+          "theme",
+          (x) => ({ system: "Система", light: "Светлое", dark: "Тёмное" })[x],
+        ) +
+        section("Поиск", Object.keys(engines), "engine") +
+        toggle("glass", "Layers", "Эффект жидкого стекла") +
+        toggle("tint", "Palette", "Цвет страницы на панели") +
+        toggle("dark", "Moon", "Затемнять светлые сайты") +
+        toggle("bar", "Star", "Панель избранного") +
+        toggle("fullURL", "Link", "Показывать адрес полностью") +
+        (prefs.layout === "separate"
+          ? toggle("always", "Rows2", "Всегда показывать ряд вкладок")
+          : "") +
+        toggle("restore", "History", "Восстанавливать вкладки при запуске") +
+        section("Выгружать неактивные вкладки", [0, 5, 20, 60], "sleep", (x) =>
+          x ? x + " мин" : "Никогда",
+        ) +
+        line +
+        item("custom", "Image", "Начальная страница") +
+        item("privacy", "Shield", "Конфиденциальность") +
+        item("profiles", "UserRound", "Профили", "", env.private) +
+        sub("Lume " + env.version + "   ·   Chromium " + env.chromium);
+      break;
+    case "custom":
+      cl = "large";
+      html =
+        head("Начальная страница") +
+        toggle("favorites", "Star", "Избранное") +
+        toggle("report", "Shield", "Отчёт о конфиденциальности") +
+        toggle("recent", "Clock3", "Недавно посещённые") +
+        (env.private
+          ? ""
+          : sub("Фоновое изображение") +
+            '<div class="walls">' +
+            Object.entries(wallpapers)
+              .map(
+                ([id, label]) =>
+                  '<button title="' +
+                  label +
+                  '" data-do="set:wall:' +
+                  id +
+                  '" class="' +
+                  id +
+                  (prefs.wall === id ? " on" : "") +
+                  '" ' +
+                  (id === "aurora"
+                    ? ""
+                    : 'style="background-image:url(assets/' + id + '.jpg)"') +
+                  "></button>",
+              )
+              .join("") +
+            button("photo", "Plus", "Выбрать файл") +
+            "</div>") +
+        item("settings", "Settings", "Все настройки");
+      break;
+    case "page":
+      if (off) return panel("custom", el);
+      html =
+        head(site) +
+        sub(
+          t.error
+            ? "Нет соединения"
+            : t.url.startsWith("https:")
+              ? "Защищённое соединение"
+              : "Соединение без шифрования",
+        ) +
+        '<div class="seg">' +
+        button("minus", "Minus", "Уменьшить") +
+        '<button data-do="reset">' +
+        Math.round((currentView()?.getZoomFactor() || 1) * 100) +
+        "%</button>" +
+        button("plus", "Plus", "Увеличить") +
+        "</div>" +
+        item("reader", "BookOpenText", "Режим чтения", "F9") +
+        toggle("dark", "Moon", "Затемнять светлые сайты") +
+        (prefs.dark
+          ? item(
+              "exception",
+              "Sun",
+              prefs.exceptions.includes(site)
+                ? "Включить для этого сайта"
+                : "Отключить для этого сайта",
+            )
+          : "") +
+        item("find", "Search", "Найти на странице", "Ctrl+F") +
+        item("privacy", "Shield", "Защита от трекеров") +
+        item(
+          "bookmark",
+          book ? "BookmarkCheck" : "Bookmark",
+          book ? "Изменить закладку" : "Добавить закладку",
+          "Ctrl+D",
+        ) +
+        item("later", "Glasses", "Прочитать позже") +
+        item("mute", "Volume2", t.muted ? "Включить звук" : "Выключить звук") +
+        item("home", "House", "Начальная страница");
+      break;
+    case "share":
+      html =
+        item("copy", "Link", "Скопировать адрес", "", off) +
+        item(
+          "bookmark",
+          "Bookmark",
+          book ? "Изменить закладку" : "Добавить закладку",
+          "Ctrl+D",
+          off,
+        ) +
+        item("later", "Glasses", "В список для чтения", "", off) +
+        item("print", "Printer", "Печать…", "", off);
+      break;
+    case "groups":
+      html =
+        head("Группы вкладок") +
+        groups
+          .map((x, i) =>
+            item(
+              "group:" + i,
+              "Folder",
+              x,
+              (x === group ? "✓  " : "") +
+                tabs.filter((v) => v.group === x).length,
+            ),
+          )
+          .join("") +
+        line +
+        item("addGroup", "FolderPlus", "Новая группа") +
+        (group !== groups[0]
+          ? item("delGroup", "Trash2", "Расформировать группу")
+          : "") +
+        item("overview", "LayoutGrid", "Обзор вкладок");
+      break;
+    case "profiles":
+      html =
+        head("Профили") +
+        env.profiles
+          .map((p) =>
+            item(
+              "profile:" + p.id,
+              "UserRound",
+              p.name,
+              p.id === env.id ? "Текущий" : "Открыть",
+            ),
+          )
+          .join("") +
+        line +
+        item("addProfile", "UserRoundPlus", "Добавить профиль") +
+        empty(
+          "У каждого профиля свои окна, история, закладки и данные сайтов.",
+        );
+      break;
+    case "tabmenu":
+      html =
+        item(
+          "pin",
+          selected.pinned ? "PinOff" : "Pin",
+          selected.pinned ? "Открепить" : "Закрепить",
+        ) +
+        item("duplicate", "Copy", "Дублировать") +
+        item(
+          "toggleSound",
+          selected.muted ? "VolumeX" : "Volume2",
+          selected.muted ? "Включить звук" : "Выключить звук",
+        ) +
+        item(
+          "newWindow",
+          "ExternalLink",
+          "Открыть в новом окне",
+          "",
+          !selected.url,
+        ) +
+        line +
+        (groups.length > 1
+          ? sub("Переместить в группу") +
+            groups
+              .map((x, i) =>
+                x !== group ? item("move:" + i, "Folder", x) : "",
+              )
+              .join("") +
+            line
+          : "") +
+        item("others", "SquareStack", "Закрыть остальные") +
+        item("closeSelected", "X", "Закрыть вкладку");
+      break;
+    case "history":
+    case "laterList":
+    case "bookmarks": {
+      cl = "large";
+      const label = {
+        history: "История",
+        laterList: "Список для чтения",
+        bookmarks: "Закладки",
+      }[key];
+      html =
+        head(label) +
+        textField("filter", "", "Поиск") +
+        (key === "bookmarks"
+          ? item("addFav", "Plus", "Добавить закладку") +
+            item("import", "Download", "Импорт из HTML…") +
+            item("export", "Share", "Экспорт в HTML…")
+          : key === "history"
+            ? item("clearHistory", "Trash2", "Очистить историю")
+            : "") +
+        '<div id="results"></div>';
+      show(key, el, html, cl);
+      fillList();
+      $("filter").addEventListener("input", fillList);
+      $("filter").focus();
+      return;
+    }
+    case "privacy":
+      cl = "large";
+      html =
+        head("Конфиденциальность") +
+        toggle("block", "ShieldCheck", "Блокировать известные трекеры") +
+        toggle(
+          "gpc",
+          "ShieldHalf",
+          "Отправлять сигнал Global Privacy Control",
+        ) +
+        sub("Заблокированные запросы") +
+        (Object.keys(stats).length
+          ? Object.entries(stats)
+              .sort((a, b) => b[1] - a[1])
+              .slice(0, 12)
+              .map(
+                ([h, n]) =>
+                  '<p class="stat">' +
+                  esc(h) +
+                  "<strong>" +
+                  n +
+                  "</strong></p>",
+              )
+              .join("")
+          : empty("Заблокированных запросов пока нет")) +
+        line +
+        item("revoke", "LockKeyhole", "Сбросить разрешения сайтов") +
+        item("clear", "Eraser", "Очистить данные браузера…");
+      break;
+    case "clear":
+      html =
+        head("Очистить данные?") +
+        empty(
+          "Удалятся история, счётчики защиты, cookie, разрешения, кэш и локальные данные сайтов этого профиля. Потребуется снова войти на сайты.",
+        ) +
+        item("confirmClear", "Trash2", "Очистить данные") +
+        item("dismiss", "X", "Отмена");
+      break;
+    case "downloads":
+      cl = "large";
+      html = head("Загрузки") + '<div id="results"></div>';
+      show(key, el, html, cl);
+      showFiles();
+      return;
+    case "edit": {
+      const b = editTarget;
+      html =
+        head(bookmarks.includes(b) ? "Изменить закладку" : "Новая закладка") +
+        textField("name", b.title, "Название") +
+        textField("url", b.url, "Адрес сайта") +
+        '<label><input type="checkbox" id="fav" ' +
+        (b.fav ? "checked" : "") +
+        '> В избранном</label><div class="actions">' +
+        (bookmarks.includes(b)
+          ? button("deleteBookmark", "Trash2", "Удалить")
+          : "") +
+        '<button class="blue" data-do="saveBookmark">Сохранить</button></div>';
+      focus = "name";
+      break;
+    }
+    case "addProfile":
+    case "addGroup":
+      html =
+        head(key === "addGroup" ? "Новая группа" : "Новый профиль") +
+        textField("name", "", "Название") +
+        '<div class="actions"><button class="blue" data-do="create">Создать</button></div>';
+      focus = "name";
+      break;
+    default:
+      return;
+  }
+  show(key, el, html, cl);
+  if (focus) $(focus).select();
+}
+const listFor = () =>
+  ({ history: historyList, bookmarks, laterList: later })[type];
+function importBookmarks(text) {
+  const doc = new DOMParser().parseFromString(text, "text/html");
+  const have = new Set(bookmarks.map((x) => x.url));
+  let added = 0;
+  for (const a of doc.querySelectorAll("a[href]")) {
+    try {
+      const u = new URL(a.getAttribute("href"));
+      if (!http(u.href) || have.has(u.href) || u.username || u.password)
+        continue;
+      bookmarks.push({
+        url: u.href,
+        title: (a.textContent.trim() || u.hostname).slice(0, 256),
+        fav: false,
+      });
+      have.add(u.href);
+      added++;
+    } catch {}
+  }
+  return added;
+}
+function exportBookmarks() {
+  return (
+    '<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<meta charset="utf-8"><title>Lume</title><h1>Lume</h1><dl>\n' +
+    bookmarks
+      .map((b) => '<dt><a href="' + esc(b.url) + '">' + esc(b.title) + "</a>")
+      .join("\n") +
+    "\n</dl>"
+  );
+}
+function fillList() {
+  const q = $("filter").value.toLowerCase();
+  const list = listFor();
+  let out = "",
+    n = 0;
+  for (let i = 0; i < list.length && n < 180; i++) {
+    const b = list[i];
+    if (!(b.title + " " + b.url).toLowerCase().includes(q)) continue;
+    n++;
+    out +=
+      '<div class="entry"><button data-do="visit:' +
+      i +
+      '">' +
+      mark(b, 22) +
+      "<span>" +
+      esc(b.title) +
+      "<small>" +
+      esc(host(b.url)) +
+      (b.date ? " · " + new Date(b.date).toLocaleDateString("ru-RU") : "") +
+      "</small></span></button>" +
+      (type === "laterList" && b.article
+        ? button("offline:" + i, "BookOpenText", "Читать без сети", "", 18)
+        : "") +
+      (type === "bookmarks"
+        ? button("edit:" + i, "Pencil", "Изменить", "", 16)
+        : "") +
+      button("remove:" + i, "X", "Удалить", "", 16) +
+      "</div>";
+  }
+  $("results").innerHTML =
+    out || empty(q ? "Ничего не найдено" : "Список пока пуст");
+  position();
+}
+function showFiles() {
+  if (type !== "downloads") return;
+  $("results").innerHTML =
+    downloads
+      .map((d) => {
+        const done = d.status === "completed",
+          ongoing = ["starting", "progressing"].includes(d.status);
+        const hint = done
+          ? "Загружено"
+          : ongoing
+            ? d.paused
+              ? "Пауза"
+              : "Загрузка"
+            : d.status === "cancelled"
+              ? "Отменено"
+              : "Прервано";
+        return (
+          '<div class="entry"><span>' +
+          esc(d.name) +
+          "<small>" +
+          hint +
+          " · " +
+          Math.round(d.received / 1024) +
+          " КБ</small>" +
+          (ongoing
+            ? '<progress value="' +
+              d.received +
+              '" max="' +
+              (d.size || 1) +
+              '"></progress>'
+            : "") +
+          "</span>" +
+          (done
+            ? button("show:" + d.id, "FolderOpen", "Показать в папке")
+            : ongoing
+              ? button(
+                  (d.paused ? "resume:" : "pause:") + d.id,
+                  d.paused ? "Play" : "Pause",
+                  "Пауза / продолжить",
+                ) + button("cancel:" + d.id, "X", "Отменить")
+              : "") +
+          "</div>"
+        );
+      })
+      .join("") || empty("Нет загрузок в этом окне");
+  position();
+}
+function suggestions() {
+  const q = address.value.trim(),
+    low = q.toLowerCase(),
+    hits = new Set();
+  choices = [];
+  function push(label, description, url, tab) {
+    if (hits.has(url) || choices.length >= 9) return;
+    choices.push({ label, description, url, tab });
+    hits.add(url);
+  }
+  if (q) {
+    const url = parse(q);
+    if (!url) return dismiss();
+    push(q, url === searchURL(q) ? prefs.engine : "Перейти", url);
+  }
+  for (const t of tabs) {
+    if (choices.length >= 9) break;
+    if (t !== active && t.url && (t.title + t.url).toLowerCase().includes(low))
+      push(t.title, "Перейти к вкладке", t.url, t);
+  }
+  for (const list of [bookmarks, historyList]) {
+    for (const x of list) {
+      if (choices.length >= 9) break;
+      if ((x.title + x.url).toLowerCase().includes(low))
+        push(x.title, host(x.url), x.url);
+    }
+  }
+  choice = -1;
+  if (!choices.length) return dismiss();
+  show(
+    "suggest",
+    $("field"),
+    sub(q ? "Результаты" : "Вкладки и избранное") +
+      choices
+        .map(
+          (c, i) =>
+            '<button class="item suggestion" data-do="choose:' +
+            i +
+            '">' +
+            (i === 0 && q ? ico("Search") : mark(c, 18)) +
+            "<span>" +
+            esc(c.label) +
+            "</span><small>" +
+            esc(c.description) +
+            "</small></button>",
+        )
+        .join(""),
+    "suggest",
+  );
+}
+function choose(c) {
+  if (c?.tab) select(c.tab);
+  else if (c?.url) navigate(c.url);
+}
+address.addEventListener("focus", () => {
+  dismiss();
+  address.value = active.url;
+  address.select();
+});
+address.addEventListener("click", () => {
+  if (!address.value) suggestions();
+});
+address.addEventListener("input", suggestions);
+address.addEventListener("blur", () => {
+  address.value = prefs.fullURL ? active?.url || "" : host(active?.url);
+});
+address.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    if (type === "suggest" && choice >= 0) return choose(choices[choice]);
+    if (!address.value.trim()) return;
+    const u = parse(address.value);
+    if (!u) return toast("Укажите адрес HTTP или HTTPS без логина и пароля");
+    if (e.ctrlKey) addTab(u, !e.shiftKey);
+    else navigate(u);
+  }
+  if (["ArrowDown", "ArrowUp"].includes(e.key)) {
+    e.preventDefault();
+    if (type !== "suggest") suggestions();
+    if (!choices.length) return;
+    choice =
+      choice < 0
+        ? e.key === "ArrowDown"
+          ? 0
+          : choices.length - 1
+        : (choice + (e.key === "ArrowDown" ? 1 : -1) + choices.length) %
+          choices.length;
+    pop.querySelectorAll(".suggestion").forEach((el, i) => {
+      el.classList.toggle("on", i === choice);
+      if (i === choice) el.scrollIntoView({ block: "nearest" });
+    });
+  }
+});
+function closeFind() {
+  if (!$("find").hidden) {
+    currentView()?.stopFindInPage("clearSelection");
+    $("find").hidden = true;
+  }
+}
+function find(forward = true, next = true) {
+  const el = $("query");
+  if (!el?.value) {
+    if ($("count")) $("count").textContent = "";
+    currentView()?.stopFindInPage("clearSelection");
+    return;
+  }
+  currentView()?.findInPage(el.value, { forward, findNext: next });
+}
+async function overview() {
+  dismiss();
+  const ov = $("overview");
+  if (!ov.hidden) {
+    ov.hidden = true;
+    return;
+  }
+  ov.hidden = false;
+  ov.innerHTML =
+    head(group) +
+    '<div class="cards">' +
+    current()
+      .map(
+        (t) =>
+          '<div class="card" data-card="' +
+          t.id +
+          '"><div>' +
+          mark(t, 17) +
+          "<span>" +
+          esc(t.title) +
+          "</span>" +
+          button("closeCard:" + t.id, "X", "Закрыть") +
+          '</div><button data-do="pick:' +
+          t.id +
+          '">' +
+          (t.preview ? '<img src="' + esc(t.preview) + '">' : mark(t, 42)) +
+          "</button></div>",
+      )
+      .join("") +
+    '<button class="card createCard" data-do="new">' +
+    ico("Plus", 32) +
+    "Новая вкладка</button></div>";
+  for (const t of current()) {
+    if (ov.hidden) return;
+    if (!t.ready || (t.preview && t !== active)) continue;
+    try {
+      const pic = await call("preview", t.view.getWebContentsId());
+      if (pic) {
+        t.preview = pic;
+        const el = ov.querySelector('[data-do="pick:' + t.id + '"]');
+        if (el) el.innerHTML = '<img src="' + pic + '">';
+      }
+    } catch {}
+  }
+}
+async function act(code, el) {
+  const [a, k, val] = code.split(":"),
+    v = currentView(),
+    t = active;
+  const byId = (id) => tabs.find((x) => x.id === Number(id));
+  const tab = byId(el?.closest?.("[data-tab]")?.dataset.tab) || t;
+  const list = current();
+  const idx = Number(el?.dataset?.index);
+  if (
+    [
+      "menu",
+      "page",
+      "share",
+      "bookmarks",
+      "history",
+      "laterList",
+      "downloads",
+      "profiles",
+      "settings",
+      "groups",
+      "custom",
+      "privacy",
+      "clear",
+      "addGroup",
+      "addProfile",
+    ].includes(a)
+  ) {
+    if (type === a) return dismiss();
+    return panel(a, el && pop.contains(el) ? anchor : el);
+  }
+  if (/^[1-9]$/.test(a))
+    return select(list[a === "9" ? list.length - 1 : Number(a) - 1]);
+  switch (a) {
+    case "dismiss":
+      $("overview").hidden = true;
+      break;
+    case "escape":
+      if (!pop.hidden) break;
+      if (document.activeElement === address) {
+        address.blur();
+        v?.focus();
+      } else if (!$("reader").hidden) $("reader").hidden = true;
+      else if (!$("overview").hidden) $("overview").hidden = true;
+      else if (!$("find").hidden) closeFind();
+      else if (t.loading) v?.stop();
+      break;
+    case "min":
+    case "max":
+    case "quit":
+    case "private":
+    case "full":
+    case "window":
+      call(a);
+      break;
+    case "profile":
+      call("profile", k);
+      break;
+    case "newWindow":
+      call("window", selected.url);
+      break;
+    case "address":
+      dismiss();
+      $("overview").hidden = true;
+      address.focus();
+      address.select();
+      return;
+    case "new":
+      addTab();
+      address.focus();
+      return;
+    case "close":
+      closeTab(t);
+      break;
+    case "x":
+      closeTab(tab);
+      break;
+    case "undo":
+      if (closed.length) {
+        const item = closed.shift();
+        if (!groups.includes(item.group)) item.group = group;
+        addTab(item.url, false, item);
+      }
+      break;
+    case "selectTab":
+      select(tab);
+      break;
+    case "closeSelected":
+      closeTab(selected);
+      break;
+    case "others":
+      select(selected);
+      for (const other of list)
+        if (other !== selected && !other.pinned) closeTab(other);
+      break;
+    case "duplicate":
+      addTab(selected.url);
+      break;
+    case "pin":
+      selected.pinned = !selected.pinned;
+      renderTabs();
+      remember();
+      break;
+    case "next":
+    case "prev":
+      select(
+        list[
+          (list.indexOf(t) + (a === "next" ? 1 : -1) + list.length) %
+            list.length
+        ],
+      );
+      break;
+    case "home":
+    case "back":
+      if (a === "back" && v?.canGoBack()) v.goBack();
+      else if (t.url) {
+        t.forward = t.url;
+        release(t);
+        Object.assign(t, {
+          title: "Начальная страница",
+          url: "",
+          error: null,
+          icon: null,
+          loading: false,
+          tint: null,
+          preview: null,
+        });
+        select(t);
+      }
+      break;
+    case "forward":
+      if (v?.canGoForward()) v.goForward();
+      else if (t.forward) {
+        navigate(t.forward);
+        t.forward = null;
+      }
+      break;
+    case "reload":
+    case "hard":
+    case "retry":
+      if (!t.url) break;
+      if (!v) {
+        release(t);
+        navigate(t.url);
+      } else if (t.error) navigate(t.url);
+      else if (t.loading) v.stop();
+      else if (a === "hard") v.reloadIgnoringCache();
+      else v.reload();
+      break;
+    case "sidebar":
+      if (prefs.layout !== "vertical") return panel("bookmarks", el);
+      prefs.width = prefs.width >= 144 ? 84 : prefs.wideWidth || 246;
+      apply();
+      break;
+    case "mute":
+    case "toggleSound": {
+      const x = a === "toggleSound" ? selected : tab;
+      x.muted = !x.muted;
+      if (x.ready) x.view.setAudioMuted(x.muted);
+      renderTabs();
+      remember();
+      break;
+    }
+    case "overview":
+      return overview();
+    case "pick":
+      return select(byId(k));
+    case "closeCard":
+      closeTab(byId(k));
+      $("overview").hidden = true;
+      return overview();
+    case "group":
+      group = groups[k];
+      select(current()[0] || addTab("", true));
+      break;
+    case "delGroup":
+      for (const x of list) x.group = groups[0];
+      groups = groups.filter((x) => x !== group);
+      select(t);
+      break;
+    case "move":
+      selected.group = groups[k];
+      if (selected === active) select(current()[0] || addTab("", true));
+      else renderTabs();
+      remember();
+      break;
+    case "create": {
+      const name = $("name").value.trim().slice(0, 40);
+      if (!name) return toast("Введите название");
+      if (type === "addProfile") call("createProfile", name);
+      else if (!groups.includes(name)) {
+        groups.push(name);
+        group = name;
+        addTab();
+      } else return toast("Группа уже существует");
+      break;
+    }
+    case "set":
+      prefs[k] = k === "sleep" ? Number(val) : val;
+      apply();
+      return;
+    case "toggle":
+      prefs[k] = !prefs[k];
+      if (k === "dark") tabs.forEach(adaptive);
+      if (["tint", "glass"].includes(k) && prefs.tint && prefs.glass) tint(t);
+      apply();
+      if (type === "privacy") panel("privacy", anchor);
+      return;
+    case "exception": {
+      const h = host(t.url);
+      prefs.exceptions = prefs.exceptions.includes(h)
+        ? prefs.exceptions.filter((x) => x !== h)
+        : [...prefs.exceptions, h];
+      tabs.filter((x) => host(x.url) === h).forEach(adaptive);
+      apply();
+      return;
+    }
+    case "photo": {
+      const img = await call("wallpaper");
+      if (img) {
+        prefs.photo = img;
+        prefs.wall = "custom";
+        apply();
+      }
+      return;
+    }
+    case "choose":
+      choose(choices[k]);
+      break;
+    case "fav":
+      navigate(bookmarks.filter((x) => x.fav)[idx].url);
+      break;
+    case "recent":
+      navigate(historyList[idx].url);
+      break;
+    case "readlink":
+      navigate(later[idx].url);
+      break;
+    case "offline": {
+      const x = later[k];
+      if (x?.article) readArticle(x.article, x.url);
+      break;
+    }
+    case "visit":
+      navigate(listFor()[k].url);
+      break;
+    case "copy":
+      call("copy", t.url);
+      toast("Ссылка скопирована");
+      break;
+    case "later":
+      if (t.url) {
+        const entry = { title: t.title, url: t.url };
+        later = [entry, ...later.filter((x) => x.url !== t.url)];
+        save("later");
+        toast("В списке для чтения");
+        if (v)
+          call("reader", v.getWebContentsId())
+            .then((article) => {
+              if (
+                article?.text &&
+                later.includes(entry) &&
+                t.view === v &&
+                t.url === entry.url
+              ) {
+                entry.article = {
+                  ...article,
+                  text: article.text.slice(0, 240000),
+                };
+                save("later");
+              }
+            })
+            .catch(() => {});
+      }
+      break;
+    case "edit":
+    case "addFav":
+    case "bookmark":
+      if (!t.url && a === "bookmark") return panel("bookmarks", el);
+      editTarget =
+        a === "edit"
+          ? bookmarks[k]
+          : a === "addFav"
+            ? { url: "", title: "", fav: true }
+            : bookmarks.find((b) => b.url === t.url) || {
+                url: t.url,
+                title: t.title,
+                fav: false,
+              };
+      return panel("edit", anchor);
+    case "import": {
+      try {
+        const text = await call("import");
+        if (text) {
+          const count = importBookmarks(text);
+          save("bookmarks");
+          toast("Добавлено закладок: " + count);
+          render();
+        }
+      } catch {
+        toast("Не удалось прочитать HTML (максимум 16 МБ)");
+      }
+      break;
+    }
+    case "export":
+      try {
+        if (await call("export", exportBookmarks()))
+          toast("Закладки сохранены");
+      } catch {
+        toast("Не удалось записать файл");
+      }
+      break;
+    case "deleteBookmark":
+      bookmarks = bookmarks.filter((x) => x !== editTarget);
+      save("bookmarks");
+      render();
+      break;
+    case "saveBookmark": {
+      const input = $("url").value.trim(),
+        url = parse(input);
+      if (!input || !url || url === searchURL(input))
+        return toast("Введите адрес сайта");
+      if (!bookmarks.includes(editTarget)) bookmarks.push(editTarget);
+      Object.assign(editTarget, {
+        title: $("name").value.trim() || host(url),
+        url,
+        fav: $("fav").checked,
+      });
+      save("bookmarks");
+      render();
+      toast("Закладка сохранена");
+      break;
+    }
+    case "remove":
+      listFor().splice(Number(k), 1);
+      save(type === "laterList" ? "later" : type);
+      fillList();
+      render();
+      return;
+    case "clearHistory":
+      historyList = [];
+      closed = [];
+      save("history");
+      render();
+      fillList();
+      return;
+    case "revoke":
+      call("revoke");
+      toast("Разрешения сброшены");
+      break;
+    case "confirmClear":
+      historyList = [];
+      closed = [];
+      stats = {};
+      save("history");
+      save("stats");
+      await call("clear");
+      render();
+      toast("Данные сайтов и история очищены");
+      break;
+    case "pause":
+    case "resume":
+    case "cancel":
+    case "show":
+      call("download", k, a);
+      return;
+    case "find":
+    case "findNext":
+      if (!v) return;
+      dismiss();
+      if ($("find").hidden) {
+        $("find").hidden = false;
+        $("find").innerHTML =
+          textField("query", "", "Найти на странице") +
+          '<small id="count"></small>' +
+          button("findPrev", "ChevronUp", "Предыдущее") +
+          button("findNext", "ChevronDown", "Следующее") +
+          button("endFind", "X", "Закрыть");
+        $("query").oninput = () => find(true, false);
+        $("query").onkeydown = (e) => {
+          if (e.key === "Enter") find(!e.shiftKey);
+        };
+        lens($("find"));
+      } else if (a === "findNext") return find();
+      $("query").select();
+      return;
+    case "findPrev":
+      find(false);
+      break;
+    case "endFind":
+      closeFind();
+      break;
+    case "print":
+      if (v) v.print().catch(() => {});
+      break;
+    case "dev":
+      v?.openDevTools();
+      break;
+    case "plus":
+    case "minus":
+    case "reset":
+      if (v) {
+        const zoom =
+          a === "reset"
+            ? 1
+            : Math.min(
+                3,
+                Math.max(
+                  0.3,
+                  Math.round(
+                    (v.getZoomFactor() + (a === "plus" ? 0.1 : -0.1)) * 10,
+                  ) / 10,
+                ),
+              );
+        v.setZoomFactor(zoom);
+        if (type === "page") {
+          pop.querySelector("[data-do=reset]").textContent =
+            Math.round(zoom * 100) + "%";
+          return;
+        }
+        toast(Math.round(zoom * 100) + " %");
+      }
+      break;
+    case "reader": {
+      if (!$("reader").hidden) {
+        $("reader").hidden = true;
+        break;
+      }
+      if (!v) return;
+      dismiss();
+      const articleURL = t.url;
+      const article = await call("reader", v.getWebContentsId()).catch(
+        () => null,
+      );
+      if (t !== active || t.view !== v || t.url !== articleURL) return;
+      if (!article?.text)
+        return toast("Для этой страницы режим чтения недоступен");
+      readArticle(article, t.url);
+      break;
+    }
+  }
+  dismiss();
+}
+document.addEventListener("pointerdown", (e) => {
+  if (
+    !pop.contains(e.target) &&
+    !$("field").contains(e.target) &&
+    (!anchor?.button || anchor.button !== e.target.closest("button"))
+  )
+    dismiss();
+});
+document.addEventListener("click", (e) => {
+  const el = e.target.closest("[data-do]");
+  if (el && !el.disabled) act(el.dataset.do, el);
+  else if (e.target.closest("[data-tab]")) act("selectTab", e.target);
+});
+document.addEventListener("keydown", (e) => {
+  if (
+    e.key === "Enter" &&
+    e.target.closest("#popover") &&
+    ["addGroup", "addProfile", "edit"].includes(type)
+  )
+    act(type === "edit" ? "saveBookmark" : "create");
+});
+document.addEventListener("auxclick", (e) => {
+  if (e.button !== 1) return;
+  const el = e.target.closest("[data-tab]");
+  if (el) act("x", el);
+  else if (e.target.closest(".favorite[data-do=fav]"))
+    addTab(
+      bookmarks.filter((x) => x.fav)[
+        Number(e.target.closest(".favorite").dataset.index)
+      ].url,
+      true,
+    );
+});
+const point = (e) => ({
+  left: e.clientX,
+  top: e.clientY,
+  bottom: e.clientY,
+  x: e.clientX,
+});
+document.addEventListener("contextmenu", (e) => {
+  const tab = e.target.closest("[data-tab]"),
+    fav = e.target.closest("[data-do=fav]");
+  if (
+    tab ||
+    (e.target.closest("#field") &&
+      prefs.layout === "compact" &&
+      e.target !== address)
+  ) {
+    selected = tab ? tabs.find((x) => x.id === +tab.dataset.tab) : active;
+    panel("tabmenu", point(e));
+  }
+  if (fav) {
+    editTarget = bookmarks.filter((x) => x.fav)[+fav.dataset.index];
+    panel("edit", point(e));
+  }
+});
+document.addEventListener("dragstart", (e) => {
+  const tab = e.target.closest("[data-tab]");
+  if (!tab) return;
+  drag = +tab.dataset.tab;
+  e.dataTransfer.setData("text/plain", String(drag));
+  e.dataTransfer.effectAllowed = "move";
+});
+document.addEventListener("dragover", (e) => {
+  if (drag && e.target.closest("[data-tab]")) e.preventDefault();
+});
+document.addEventListener("drop", (e) => {
+  const node = e.target.closest("[data-tab]");
+  if (!drag || !node) return;
+  e.preventDefault();
+  const i = tabs.findIndex((t) => t.id === drag),
+    j = tabs.findIndex((t) => t.id === +node.dataset.tab);
+  if (i !== j && i >= 0 && j >= 0) {
+    const [from] = tabs.splice(i, 1);
+    tabs.splice(j, 0, from);
+    renderTabs();
+    remember();
+  }
+  drag = null;
+});
+document.addEventListener("dragend", () => (drag = null));
+$("resize").onpointerdown = (e) => {
+  const bar = e.currentTarget;
+  bar.setPointerCapture(e.pointerId);
+  body.classList.add("resizing");
+  bar.onpointermove = (ev) => {
+    prefs.width = Math.max(84, Math.min(360, ev.clientX));
+    body.style.setProperty("--rail", prefs.width + "px");
+    body.classList.toggle("wide", prefs.width >= 144);
+  };
+  bar.onlostpointercapture = () => {
+    body.classList.remove("resizing");
+    bar.onpointermove = null;
+    if (prefs.width >= 144) prefs.wideWidth = prefs.width;
+    else prefs.width = 84;
+    apply();
+  };
+};
+document.addEventListener("mouseover", (e) => {
+  const tab = e.target.closest("[data-tab]");
+  if (!tab || tab.contains(e.relatedTarget)) return;
+  clearTimeout(hoverTimer);
+  hoverTimer = setTimeout(async () => {
+    const t = tabs.find((x) => x.id === +tab.dataset.tab);
+    if (!t || !tab.matches(":hover") || drag || type) return;
+    if (t.ready && !t.preview)
+      t.preview = await call("preview", t.view.getWebContentsId()).catch(
+        () => null,
+      );
+    if (!tab.matches(":hover") || type) return;
+    const r = tab.getBoundingClientRect(),
+      h = $("hover");
+    h.innerHTML =
+      (t.preview ? '<img src="' + t.preview + '">' : "") +
+      "<strong>" +
+      esc(t.title) +
+      "</strong><small>" +
+      esc(host(t.url)) +
+      "</small>";
+    h.hidden = false;
+    h.style.left =
+      Math.min(
+        innerWidth - 260,
+        prefs.layout === "vertical" ? r.right + 8 : r.left,
+      ) + "px";
+    h.style.top =
+      Math.min(
+        innerHeight - h.offsetHeight - 10,
+        prefs.layout === "vertical" ? r.top : r.bottom + 4,
+      ) + "px";
+  }, 580);
+});
+document.addEventListener("mouseout", (e) => {
+  const tab = e.target.closest("[data-tab]");
+  if (tab && !tab.contains(e.relatedTarget)) {
+    $("hover").hidden = true;
+    clearTimeout(hoverTimer);
+  }
+});
+window.addEventListener("resize", () => {
+  position();
+  fitWindow();
+});
+function fitWindow() {
+  const constrained =
+    innerWidth < 920 &&
+    prefs.layout === "vertical" &&
+    prefs.width > innerWidth - 650;
+  body.classList.toggle("constrained", constrained);
+}
+for (const node of [$("row"), $("center")])
+  node.addEventListener(
+    "wheel",
+    (e) => {
+      if (
+        node.scrollWidth > node.clientWidth &&
+        Math.abs(e.deltaY) > Math.abs(e.deltaX)
+      ) {
+        node.scrollLeft += e.deltaY;
+        e.preventDefault();
+      }
+    },
+    { passive: false },
+  );
+window.addEventListener("beforeunload", snapshot);
+function events(a, ...args) {
+  const [x, y] = args;
+  if (a === "sync") {
+    if (x === "bookmarks") bookmarks = y;
+    if (x === "later") later = y;
+    if (x === "history") historyList = y;
+    if (x === "prefs") {
+      prefs = getPrefs(y);
+      tabs.forEach(adaptive);
+      remember();
+    }
+    if (x === "stats") stats = y;
+    render();
+  } else if (a === "profiles") {
+    env.profiles = x;
+    render();
+  } else if (a === "open") addTab(x, y);
+  else if (a === "search") addTab(searchURL(x));
+  else if (a === "video") {
+    body.classList.toggle("video", x);
+    if (x) toast(host(active.url) + " • Esc — выйти из полноэкранного режима");
+  } else if (a === "blocked") {
+    stats[x] = (stats[x] || 0) + 1;
+    clearTimeout(sleepTimer);
+    sleepTimer = setTimeout(() => save("stats"), 500);
+  } else if (a === "download") {
+    const i = downloads.findIndex((d) => d.id === x.id);
+    if (i >= 0) downloads[i] = x;
+    else downloads.unshift(x);
+    stateControls();
+    showFiles();
+    if (x.status === "completed") toast("Загрузка завершена");
+  } else act(a);
+}
+async function boot() {
+  env = await call("init");
+  const s = env.state;
+  bookmarks = s.bookmarks ?? structuredClone(presets);
+  historyList = s.history || [];
+  later = s.later || [];
+  stats = s.stats || {};
+  prefs = getPrefs(s.prefs);
+  const old = prefs.restore ? s.session : null;
+  const restored = Array.isArray(old?.items)
+    ? old.items.filter((t) => {
+        if (!Number.isSafeInteger(t?.id)) return false;
+        if (t.url === "") return true;
+        const parsed = http(t.url) && URL.parse(t.url);
+        return parsed && !parsed.username && !parsed.password;
+      })
+    : [];
+  if (restored.length) {
+    if (Array.isArray(old.groups) && old.groups.length) groups = old.groups;
+    tabs = restored.map((t) => ({
+      ...t,
+      group: groups.includes(t.group) ? t.group : groups[0],
+      visited: Date.now(),
+    }));
+    seq = Math.max(...tabs.map((t) => t.id));
+    select(tabs.find((t) => t.id === old.active) || tabs[0]);
+  } else addTab(env.initial || "");
+  window.desktop.listen(events);
+  matchMedia("(prefers-color-scheme: dark)").onchange = theme;
+  setInterval(() => {
+    if (!prefs.sleep) return;
+    for (const t of tabs)
+      if (
+        t.ready &&
+        t !== active &&
+        !t.sound &&
+        !t.pinned &&
+        Date.now() - t.visited > prefs.sleep * 60000
+      ) {
+        release(t);
+        t.preview = null;
+      }
+  }, 60000);
+}
+boot();
