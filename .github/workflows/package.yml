@@ -1,0 +1,25 @@
+name: Verify Lume release payload
+on:
+  push:
+    branches: ['release/lume-1.0.1']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          ref: 42f7bd4551a181fd5e1df323f03ec0bd6c2fbb23
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.22.3
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - name: Compare all files with the locally tested build
+        working-directory: dist/Lume
+        run: |
+          find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > ../files.sha256
+          echo '44e4cd3b432b6ebf98b9ba1b87149cfd45f28e0045940c160ee895f8b60b7e55  ../files.sha256' | sha256sum -c -
