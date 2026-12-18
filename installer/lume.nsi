@@ -1,0 +1,114 @@
+Unicode true
+RequestExecutionLevel user
+ManifestSupportedOS all
+ManifestDPIAware true
+SetCompressor /FINAL zlib
+SetDateSave off
+SetOverwrite on
+CRCCheck force
+Name "Lume"
+OutFile "..\dist\Lume-Setup-x64.exe"
+InstallDir "$LOCALAPPDATA\Programs\Lume"
+BrandingText "Lume ${VERSION}   ·   Windows x64"
+VIProductVersion "${VERSION}.0"
+VIAddVersionKey /LANG=1049 "ProductName" "Lume"
+VIAddVersionKey /LANG=1049 "ProductVersion" "${VERSION}"
+VIAddVersionKey /LANG=1049 "FileVersion" "${VERSION}"
+VIAddVersionKey /LANG=1049 "FileDescription" "Установка Lume для Windows x64"
+VIAddVersionKey /LANG=1049 "LegalCopyright" "Lume contributors"
+!include "MUI2.nsh"
+!include "x64.nsh"
+!include "WinVer.nsh"
+!define REGKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\LumeBrowser"
+!define MUI_ICON "..\app\assets\logo.ico"
+!define MUI_UNICON "..\app\assets\logo.ico"
+!define MUI_WELCOMEFINISHPAGE_BITMAP "wizard.bmp"
+!define MUI_UNWELCOMEFINISHPAGE_BITMAP "wizard.bmp"
+!define MUI_ABORTWARNING
+
+!define MUI_WELCOMEPAGE_TITLE "Установка Lume ${VERSION}"
+!define MUI_WELCOMEPAGE_TEXT "Браузер с вертикальными вкладками и эффектом жидкого стекла.$\r$\n$\r$\nLume будет установлен для текущего пользователя в папку$\r$\n$INSTDIR$\r$\n$\r$\nЗакройте открытые окна Lume перед обновлением. Закладки и настройки сохранятся."
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_TITLE "Lume установлен"
+!define MUI_FINISHPAGE_TEXT "Теперь Lume можно открыть из меню «Пуск»."
+!define MUI_FINISHPAGE_RUN "$INSTDIR\Lume.exe"
+!define MUI_FINISHPAGE_RUN_TEXT "Открыть Lume"
+!define MUI_FINISHPAGE_SHOWREADME
+!define MUI_FINISHPAGE_SHOWREADME_TEXT "Создать ярлык на рабочем столе"
+!define MUI_FINISHPAGE_SHOWREADME_FUNCTION DesktopShortcut
+!define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
+!insertmacro MUI_PAGE_FINISH
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "Удалить Lume с этого компьютера? Профили, закладки и история останутся в папке $APPDATA\Lume."
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_UNPAGE_FINISH
+!insertmacro MUI_LANGUAGE "Russian"
+
+Function .onInit
+  ${IfNot} ${RunningX64}
+  ${OrIfNot} ${AtLeastWin10}
+    MessageBox MB_OK|MB_ICONSTOP "Для Lume требуется Windows 10 или 11 x64." /SD IDOK
+    Abort
+  ${EndIf}
+  SetShellVarContext current
+  SetRegView 64
+  StrCpy $INSTDIR "$LOCALAPPDATA\Programs\Lume"
+FunctionEnd
+
+Function DesktopShortcut
+  CreateShortcut "$DESKTOP\Lume.lnk" "$INSTDIR\Lume.exe"
+  WriteRegDWORD HKCU "${REGKEY}" "DesktopShortcut" 1
+FunctionEnd
+
+!macro CheckClosed
+  IfFileExists "$INSTDIR\Lume.exe" 0 ready
+  retry:
+  ClearErrors
+  FileOpen $0 "$INSTDIR\Lume.exe" a
+  IfErrors locked
+  FileClose $0
+  Goto ready
+  locked:
+  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Закройте все окна Lume и нажмите «Повторить»." /SD IDCANCEL IDRETRY retry
+  Abort
+  ready:
+!macroend
+
+Section "Lume"
+  !insertmacro CheckClosed
+  !include "..\dist\payload.nsh"
+  SetOutPath "$INSTDIR"
+  WriteUninstaller "$INSTDIR\Uninstall.exe"
+  CreateShortcut "$SMPROGRAMS\Lume.lnk" "$INSTDIR\Lume.exe"
+  WriteRegStr HKCU "${REGKEY}" "DisplayName" "Lume"
+  WriteRegStr HKCU "${REGKEY}" "Publisher" "Lume Browser"
+  WriteRegStr HKCU "${REGKEY}" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKCU "${REGKEY}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "${REGKEY}" "DisplayIcon" "$INSTDIR\Lume.exe,0"
+  WriteRegStr HKCU "${REGKEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
+  WriteRegStr HKCU "${REGKEY}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
+  WriteRegStr HKCU "${REGKEY}" "URLInfoAbout" "https://github.com/Aferon-08/safari-like-browser"
+  WriteRegDWORD HKCU "${REGKEY}" "EstimatedSize" ${SIZE_KB}
+  WriteRegDWORD HKCU "${REGKEY}" "NoModify" 1
+  WriteRegDWORD HKCU "${REGKEY}" "NoRepair" 1
+SectionEnd
+
+Function un.onInit
+  SetShellVarContext current
+  SetRegView 64
+  StrCpy $INSTDIR "$LOCALAPPDATA\Programs\Lume"
+FunctionEnd
+
+Section "Uninstall"
+  !insertmacro CheckClosed
+  ReadRegDWORD $0 HKCU "${REGKEY}" "DesktopShortcut"
+  ${If} $0 == 1
+    Delete "$DESKTOP\Lume.lnk"
+  ${EndIf}
+  Delete "$SMPROGRAMS\Lume.lnk"
+  !include "..\dist\remove.nsh"
+  Delete "$INSTDIR\Uninstall.exe"
+  RMDir "$INSTDIR"
+  DeleteRegKey HKCU "${REGKEY}"
+SectionEnd

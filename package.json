@@ -14,7 +14,8 @@
     "prebuild": "node scripts/assets.cjs",
     "bench": "node tests/bench.cjs",
     "prebench": "node scripts/assets.cjs",
-    "test:packaged": "node tests/browser.cjs dist/Lume/resources/app.asar"
+    "test:packaged": "node tests/browser.cjs dist/Lume/resources/app.asar",
+    "installer": "node scripts/installer.cjs"
   },
   "devDependencies": {
     "@electron-internal/extract-zip": "1.0.11",
