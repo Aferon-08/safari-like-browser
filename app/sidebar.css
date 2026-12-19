@@ -23,8 +23,8 @@ main:has(:is(#row, #favbar):not([hidden])) > .edgeLayer {
   position: absolute;
 }
 #edgeLeft {
-  top: calc(var(--top) - 6px);
-  height: calc(100% - var(--top) + 12px);
+  top: var(--top);
+  height: calc(100% - var(--top));
   transform: scaleX(-1.04);
 }
 #edgeTop {
@@ -71,44 +71,34 @@ aside {
   isolation: isolate;
   color: var(--panel-ink);
   padding-top: 46px;
-  border: 0;
+  border-right: 1px solid var(--panel-line);
+  box-shadow: none;
   background: transparent;
   transition: width 285ms var(--flow);
 }
 aside::before {
   content: "";
   position: absolute;
-  inset: 6px 1px 6px 6px;
-  border-radius: 20px;
+  inset: 0;
   pointer-events: none;
   background:
     linear-gradient(133deg, #fff2, transparent 35%), var(--soft-light);
-  box-shadow:
-    inset 0 1px 1px var(--edge),
-    inset 0 -1px 1px #fff3,
-    0 1px 3px #1e324513,
-    0 0 0 0.65px #1e324516;
   z-index: -1;
 }
 aside > .edgeLayer {
   z-index: -2;
-  inset: 6px 1px 6px 6px;
-  border-radius: 20px;
+  inset: 0;
 }
 #edgeCap {
   top: 0;
-  height: calc(var(--top) - 6px);
+  height: var(--top);
   transform: scaleX(-1.04);
 }
 aside::after {
   content: "";
   pointer-events: none;
   position: absolute;
-  inset: 6px 1px 6px 6px;
-  border-radius: 20px;
-  box-shadow:
-    inset 0 1px 1px #fff4,
-    inset -1px 0 1px #fff4;
+  inset: 0;
   background: radial-gradient(
     180px 110px at var(--sx, -220px) var(--sy, 0px),
     #ffffff16,
@@ -167,7 +157,7 @@ body[data-layout="vertical"] #lights button {
 #sideSearch {
   position: relative;
   flex: none;
-  margin: 0 12px 0 16px;
+  margin: 0 12px;
   transition:
     height 270ms var(--flow),
     opacity 145ms,
@@ -175,33 +165,19 @@ body[data-layout="vertical"] #lights button {
     visibility 145ms;
 }
 #sideHead {
-  height: 33px;
-  -webkit-app-region: drag;
+  height: 37px;
 }
-.sideTools,
 .sideTitle,
 #sideSearch,
 #rail {
   display: flex;
   align-items: center;
 }
-.sideTools {
-  position: absolute;
-  right: 0;
-  top: -34px;
-  height: 27px;
-  border-radius: 17px;
-  gap: 1px;
-  background: var(--choice);
-  box-shadow: var(--shadow);
-  padding: 1px 3px;
-}
 .sideTitle {
   height: 28px;
   gap: 5px;
   -webkit-app-region: no-drag;
 }
-.sideTools button,
 .sideTitle button,
 #sideSearch button {
   padding: 0;
@@ -285,8 +261,8 @@ body:not(.wide) :is(#sideHead, #sideSearch) {
 }
 
 #list {
-  margin: 8px 0 0;
-  padding: 1px 9px 5px 13px;
+  margin: 9px 0 0;
+  padding: 3px 11px 5px;
   gap: 1px;
   isolation: isolate;
 }
@@ -323,8 +299,7 @@ body:not(.wide) :is(#sideHead, #sideSearch) {
 #selection {
   position: absolute;
   z-index: -1;
-  left: 13px;
-  right: 9px;
+  left: 0;
   top: 0;
   height: 30px;
   background: var(--choice);
@@ -334,6 +309,8 @@ body:not(.wide) :is(#sideHead, #sideSearch) {
     inset 0 1px 1px #ffffff38;
   transition:
     transform 245ms var(--snappy),
+    height 215ms var(--flow),
+    width 215ms var(--flow),
     opacity 120ms;
   pointer-events: none;
 }
@@ -423,7 +400,7 @@ body:not(.wide) #list .tab button {
   border-radius: 50%;
 }
 #rail {
-  margin: 6px 12px 13px 16px;
+  margin: 6px 12px 10px;
   padding: 6px 0 0;
   border-top: 1px solid var(--panel-line);
   gap: 3px;
@@ -659,9 +636,6 @@ button:active:not(:disabled) {
 #list .tab.leaving {
   z-index: -1;
 }
-#sideHead:has(.sideTools) {
-  -webkit-app-region: no-drag;
-}
 body[data-layout="vertical"] aside::before {
   -webkit-app-region: no-drag;
 }
@@ -705,4 +679,248 @@ body:not(.wide) #list .tab:hover .close {
 :is(#overview, #hover, #find, #toast)[hidden] {
   opacity: 0;
   pointer-events: none;
+}
+/* The sidebar is flush with the window. Only the individual previews have rounded edges. */
+body[data-size="small"] {
+  --columns: 1;
+}
+body[data-size="medium"] {
+  --columns: 2;
+}
+body[data-size="large"] {
+  --columns: 3;
+}
+#list.tiles {
+  display: grid;
+  grid-auto-rows: max-content;
+  grid-template-columns: repeat(var(--columns, 1), minmax(0, 1fr));
+  align-content: start;
+  align-items: start;
+  gap: 6px 5px;
+  min-height: 0;
+}
+#list .pinned,
+#list .add,
+#list .empty,
+#list .pinRule {
+  grid-column: 1/-1;
+}
+#list .pinRule {
+  height: 1px;
+  flex: none;
+  background: var(--panel-line);
+  margin: 4px 5px;
+}
+#list .tab.panorama {
+  display: block;
+  min-height: 0;
+  height: auto;
+  width: 100%;
+  padding: 4px 4px 5px;
+  overflow: hidden;
+  border-radius: 12px;
+  text-align: center;
+  min-width: 0;
+}
+#list .snapshot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  aspect-ratio: 1.57;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--glass);
+  box-shadow:
+    0 0.5px 1px #0002,
+    0 0 0 0.5px #2223;
+}
+.snapshot img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+}
+#list .snapshot.wallThumb {
+  background-image: var(--wall);
+  background-size: cover;
+  background-position: center;
+}
+.snapshot small {
+  max-width: 90%;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--soft);
+  font-size: 11px;
+}
+.loading .snapshot:empty:after {
+  content: "";
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--panel-line);
+  border-top-color: var(--blue);
+  border-radius: 50%;
+  animation: spin 0.9s linear infinite;
+}
+#list .panorama .tabTitle {
+  display: block;
+  line-height: 15px;
+  margin: 5px 2px 0;
+  font-size: 11.5px;
+  letter-spacing: -0.1px;
+}
+#list .panorama:is(:hover, :focus-within) {
+  padding-right: 4px;
+}
+#list .panorama :is(.close, .audio) {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  min-width: 20px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  box-shadow: var(--shadow);
+  background: var(--surface);
+  backdrop-filter: blur(12px);
+}
+#list .panorama .audio {
+  left: 8px;
+  right: auto;
+}
+#list .panorama button:hover {
+  background: var(--paper);
+}
+#list .panorama.chosen {
+  background: transparent;
+}
+#list .pinned:hover > svg {
+  display: none;
+}
+#selection.cardChoice {
+  border-radius: 12px;
+  box-shadow:
+    inset 0 0 0 1.5px color-mix(in srgb, var(--blue) 78%, transparent),
+    0 1px 3px #1828451f;
+}
+#list .leaving {
+  right: auto;
+}
+#list.tiles .add {
+  justify-content: center;
+  min-height: 32px;
+  background: var(--chip);
+  margin: 4px 3px 0;
+  width: calc(100% - 6px);
+}
+#list.tiles .add:hover {
+  background: var(--choice);
+}
+#list .tab.target {
+  box-shadow: inset 0 0 0 2px var(--blue);
+}
+#sideHead .sideTitle {
+  height: 31px;
+}
+.sideTitle .groupname {
+  padding: 0 3px;
+  min-width: 0;
+}
+.spaceBadge {
+  width: 23px;
+  height: 23px;
+  flex: none;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  background: var(--space);
+  color: white;
+  box-shadow: inset 0 1px #fff4;
+}
+.spaceItem span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.spaceChoices {
+  display: flex;
+  justify-content: space-evenly;
+  padding: 0 0 6px;
+}
+.spaceChoices button.on {
+  color: var(--blue);
+  background: var(--hover);
+}
+.spaceChoices button[data-do^="spaceColor"] {
+  background: var(--space);
+  width: 25px;
+  min-width: 0;
+  height: 25px;
+  color: white;
+}
+.spaceChoices button[data-do^="spaceColor"]:not(.on) svg {
+  display: none;
+}
+.spaceChoices button[data-do^="spaceColor"].on {
+  outline: 2px solid var(--space);
+  outline-offset: 2px;
+}
+#rail {
+  padding-left: 0;
+}
+#sideSearch {
+  height: 28px;
+}
+#sideSearch input {
+  font-size: 12px;
+}
+#list .tab button {
+  transition:
+    opacity 0.14s,
+    scale 0.16s,
+    background-color 0.13s;
+}
+.hideDownloads #right .dl {
+  display: none;
+}
+body.constrained aside {
+  max-width: calc(100vw - 472px);
+}
+.constrained #right [data-do="share"] {
+  display: none;
+}
+#reader article {
+  font-size: var(--reader-size);
+  font-family: var(--reader-font);
+  max-width: var(--reader-width);
+}
+#shelf .recentBooks {
+  grid-auto-columns: min(66%, 155px);
+}
+body:not(.wide) #list .tabIcon,
+body:not(.wide) #list .add > svg {
+  translate: 15px;
+}
+#list .tab .tabIcon img {
+  max-width: 100%;
+}
+@media (max-width: 810px) {
+  .constrained #left,
+  .constrained #right {
+    gap: 4px;
+  }
+  .constrained header {
+    gap: 5px;
+  }
+}
+
+body[data-layout="vertical"]:has(#list:not([hidden]):not(.full))
+  #right
+  [data-do="new"] {
+  display: none;
+}
+#list.full .add {
+  visibility: hidden;
 }

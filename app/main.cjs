@@ -59,10 +59,13 @@ function keyboard(w, wc) {
     if (k.type !== "keyDown" || k.isComposing) return;
     const key = k.code.replace(/^(Key|Digit)/, "");
     let action;
-    if (k.control && !k.alt)
+    if (k.control && k.alt && (key === "ArrowLeft" || key === "ArrowRight"))
+      action = key === "ArrowLeft" ? "spacePrev" : "spaceNext";
+    else if (k.control && !k.alt)
       action =
         (k.shift
           ? {
+              E: "groups",
               T: "undo",
               N: "private",
               Tab: "prev",
@@ -132,11 +135,22 @@ function configure(ses, state) {
   ses.setUserAgent(
     app.userAgentFallback.replace(/\s+(Lume|lume-browser|Electron)\/\S+/gi, ""),
   );
+  const denied = (perm) =>
+    state.prefs?.[
+      {
+        media: "noMedia",
+        geolocation: "noLocation",
+        notifications: "noNotifications",
+        "clipboard-read": "noClipboard",
+      }[perm]
+    ] === true;
   ses.setPermissionCheckHandler(
     (wc, perm, origin) =>
       perm === "fullscreen" ||
       !!(
-        http(origin) && state.grants?.[new URL(origin).origin]?.includes(perm)
+        !denied(perm) &&
+        http(origin) &&
+        state.grants?.[new URL(origin).origin]?.includes(perm)
       ),
   );
   ses.setPermissionRequestHandler(async (wc, perm, done, details) => {
@@ -150,7 +164,7 @@ function configure(ses, state) {
       "clipboard-read": "чтению буфера обмена",
       pointerLock: "захвату указателя",
     }[perm];
-    if (!desc) return done(false);
+    if (!desc || denied(perm)) return done(false);
     const origin = new URL(wc.getURL()).origin;
     if (state.grants?.[origin]?.includes(perm)) return done(true);
     const { response } = await dialog.showMessageBox(w, {
@@ -168,6 +182,7 @@ function configure(ses, state) {
       new URL(wc.getURL()).origin !== origin
     )
       return done(false);
+    if (denied(perm)) return done(false);
     if (response === 2) {
       state.grants ??= {};
       (state.grants[origin] ??= []).push(perm);
@@ -232,7 +247,10 @@ function configure(ses, state) {
 function setupGuest(w, guest) {
   keyboard(w, guest);
   guest.setWindowOpenHandler(({ url, disposition }) => {
-    if (allowedPage(url))
+    if (
+      allowedPage(url) &&
+      windows.get(w)?.state.prefs?.popupPolicy !== "block"
+    )
       send(w, "open", url, disposition === "background-tab");
     return { action: "deny" };
   });
@@ -417,6 +435,21 @@ function create(id = data.last || "home", priv = false, initial = "") {
 }
 const lib = (name) =>
   fs.readFileSync(path.join(__dirname, "vendor", name), "utf8");
+function scheduleRepaint(w) {
+  // Windows software compositing can leave a stale region on screen
+  // after updating a canvas or a small thumbnail in the sidebar.
+  // Request one repaint after a burst. This never captures the window.
+  if (
+    process.platform === "win32" &&
+    app.getGPUFeatureStatus().gpu_compositing !== "enabled"
+  ) {
+    clearTimeout(w.edgeTimer);
+    w.edgeTimer = setTimeout(() => {
+      if (!w.isDestroyed() && w.isVisible() && !w.isMinimized())
+        w.webContents.invalidate();
+    }, 110);
+  }
+}
 ipcMain.handle("lume", async (e, action, ...args) => {
   const w = BrowserWindow.fromWebContents(e.sender),
     ctx = windows.get(w);
@@ -474,6 +507,7 @@ ipcMain.handle("lume", async (e, action, ...args) => {
         initial: ctx.initial,
         state: {
           ...ctx.state,
+          spaces: ctx.primary ? ctx.state.spaces : null,
           session: ctx.primary ? ctx.state.session : null,
         },
         version: app.getVersion(),
@@ -482,6 +516,7 @@ ipcMain.handle("lume", async (e, action, ...args) => {
     case "save":
       if (
         ["history", "later", "bookmarks", "prefs", "stats"].includes(a) ||
+        (a === "spaces" && ctx.primary) ||
         (a === "session" && ctx.primary && ctx.state.prefs?.restore !== false)
       )
         update(ctx, a, b);
@@ -523,6 +558,9 @@ ipcMain.handle("lume", async (e, action, ...args) => {
       ctx.state.grants = {};
       if (!ctx.private) save();
       await ctx.ses.clearStorageData();
+      await ctx.ses.clearCache();
+      break;
+    case "clearCache":
       await ctx.ses.clearCache();
       break;
     case "revoke":
@@ -605,19 +643,7 @@ ipcMain.handle("lume", async (e, action, ...args) => {
         height < 1
       )
         return;
-      // Windows software compositing can leave a stale region on screen
-      // after a fast scroll, even when the canvas contains the new pixels.
-      // Request one repaint after a burst. This never captures the window.
-      if (
-        process.platform === "win32" &&
-        app.getGPUFeatureStatus().gpu_compositing !== "enabled"
-      ) {
-        clearTimeout(w.edgeTimer);
-        w.edgeTimer = setTimeout(() => {
-          if (!w.isDestroyed() && w.isVisible() && !w.isMinimized())
-            w.webContents.invalidate();
-        }, 110);
-      }
+      scheduleRepaint(w);
       // Take two narrow strips directly from the isolated guest surface. No
       // desktop capture, page JavaScript access or full-page polling.
       async function sample(w, h, outW, outH) {
@@ -639,13 +665,15 @@ ipcMain.handle("lume", async (e, action, ...args) => {
     }
     case "preview": {
       const pic = await guest()
-        .capturePage()
+        .capturePage(undefined, { stayHidden: true })
         .catch(() => null);
-      if (pic && !pic.isEmpty())
+      if (pic && !pic.isEmpty()) {
+        scheduleRepaint(w);
         return (
           "data:image/jpeg;base64," +
           pic.resize({ width: 380 }).toJPEG(74).toString("base64")
         );
+      }
       break;
     }
   }

@@ -619,6 +619,11 @@ webview {
   height: 100%;
   visibility: hidden;
 }
+webview.capturing:not(.visible) {
+  visibility: visible;
+  pointer-events: none;
+  opacity: 0;
+}
 webview.visible {
   visibility: visible;
   background: white;

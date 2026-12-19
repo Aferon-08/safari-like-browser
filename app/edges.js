@@ -8,6 +8,7 @@ const edges = (() => {
     pending = false,
     queued = 0,
     last = -Infinity,
+    retries = 0,
     vertical;
   const top = $("edgeTop"),
     left = $("edgeLeft"),
@@ -75,8 +76,12 @@ const edges = (() => {
     ++epoch;
     previous.clear();
     unchanged = 0;
+    retries = 0;
     clearTimeout(queued);
     queued = 0;
+    // A capture for a now-hidden surface may not resolve until it is shown again.
+    // Do not let its pending IPC hold up the newly selected document.
+    busy = false;
     pending = false;
     watch(view, false);
     view = null;
@@ -134,7 +139,16 @@ const edges = (() => {
         view.clientHeight,
         vertical,
       ]);
-      if (data && id === epoch && view === active?.view) {
+      // On fast switches Chromium can expose the guest before its first
+      // compositor frame exists. Retry only the missing initial strips.
+      if (id === epoch && view && view === active?.view) {
+        if ((!data?.[0] || (vertical && !data?.[1])) && retries < 3) {
+          const delay = 45 * ++retries;
+          setTimeout(() => {
+            if (id === epoch && previous.size < (vertical ? 2 : 1)) request();
+          }, delay);
+        }
+        if (!data) return;
         const upper = data[0] && paint(top, data[0]);
         const side = data[1] && paint(left, data[1]);
         if (upper || side) {
@@ -145,8 +159,10 @@ const edges = (() => {
       }
     } catch {
     } finally {
-      busy = false;
-      if (pending) request();
+      if (id === epoch) {
+        busy = false;
+        if (pending) request();
+      }
     }
   }
   document.addEventListener("visibilitychange", refresh);

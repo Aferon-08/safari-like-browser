@@ -77,8 +77,8 @@ let env,
   stats,
   tabs = [],
   closed = [],
-  groups = ["Вкладки"],
-  group = "Вкладки",
+  groups = ["Личное"],
+  group = "Личное",
   active,
   seq = 0,
   downloads = [],
@@ -186,17 +186,71 @@ function snapshot() {
     group,
     muted,
   }));
-  call("save", "session", { items, active: active?.id, groups });
+  call("save", "session", {
+    items,
+    active: active?.id,
+    groups,
+    spaces: spaces.serialize(),
+  });
 }
 function remember() {
   clearTimeout(sessionTimer);
   if (prefs.restore && !env.private) sessionTimer = setTimeout(snapshot, 170);
 }
+const sizes = { compact: 84, small: 182, medium: 280, large: 390 };
+const sizeNames = {
+  compact: "Компактная",
+  small: "Маленькая",
+  medium: "Средняя",
+  large: "Большая",
+};
+const nearestSize = (width) =>
+  Object.keys(sizes).reduce(
+    (best, id) =>
+      Math.abs(width - sizes[id]) < Math.abs(width - sizes[best]) ? id : best,
+    "medium",
+  );
+function setSize(id) {
+  if (!Object.hasOwn(sizes, id)) return;
+  if (id !== "compact") prefs.expanded = id;
+  prefs.size = id;
+  prefs.width = sizes[id];
+  apply();
+}
 function getPrefs(p) {
+  const size = Object.hasOwn(sizes, p?.size) ? p.size : "medium";
+  const expanded =
+    size !== "compact"
+      ? size
+      : ["small", "medium", "large"].includes(p?.expanded)
+        ? p.expanded
+        : "medium";
   return {
     theme: "system",
     layout: "vertical",
-    width: 236,
+    previews: true,
+    hoverCards: true,
+    pageZoom: 100,
+    readerSize: 21,
+    readerWidth: 725,
+    readerSans: false,
+    saveHistory: true,
+    suggestHistory: true,
+    suggestBookmarks: true,
+    suggestTabs: true,
+    openBookmarks: false,
+    muteNew: false,
+    recentCount: 4,
+    showDownloads: true,
+    notifyDownload: true,
+    sleepPinned: false,
+    closeFocus: "next",
+    popupPolicy: "allow",
+    noMedia: false,
+    noLocation: false,
+    noNotifications: false,
+    noClipboard: false,
+    newBackground: false,
     wall: "coast",
     engine: "Google",
     block: true,
@@ -213,6 +267,9 @@ function getPrefs(p) {
     fullURL: false,
     sleep: 0,
     ...p,
+    size,
+    expanded,
+    width: sizes[size],
   };
 }
 function theme() {
@@ -226,6 +283,14 @@ function theme() {
   body.classList.toggle("start", !active?.url);
   body.classList.toggle("wide", prefs.width >= 144);
   body.dataset.layout = prefs.layout;
+  body.dataset.size = prefs.size;
+  body.classList.toggle("hideDownloads", !prefs.showDownloads);
+  body.style.setProperty("--reader-size", prefs.readerSize + "px");
+  body.style.setProperty("--reader-width", prefs.readerWidth + "px");
+  body.style.setProperty(
+    "--reader-font",
+    prefs.readerSans ? "Arial,sans-serif" : "Georgia,serif",
+  );
   body.style.setProperty("--rail", prefs.width + "px");
   const wall = env.private ? "aurora" : prefs.wall;
   $("backdrop").style.backgroundImage =
@@ -234,13 +299,15 @@ function theme() {
       : 'url("' +
         (wall === "custom" ? prefs.photo : "assets/" + wall + ".jpg") +
         '")';
+  body.style.setProperty("--wall", $("backdrop").style.backgroundImage);
   edges.refresh();
 }
 function apply() {
   save("prefs");
   remember();
   render();
-  if (type === "settings" || type === "custom" || type === "page") {
+  if (type === "settings") preferences.refresh();
+  if (type === "custom" || type === "page") {
     const top = pop.scrollTop;
     panel(type, anchor);
     pop.scrollTop = top;
@@ -252,7 +319,7 @@ function addTab(url = "", inBackground = false, props = {}) {
     title: url ? host(url) : "Начальная страница",
     group,
     url,
-    muted: false,
+    muted: prefs.muteNew,
     pinned: false,
     visited: Date.now(),
     ...props,
@@ -266,20 +333,59 @@ function addTab(url = "", inBackground = false, props = {}) {
   }
   return t;
 }
+// Only one small JPEG per live tab, never part of the session on disk.
 async function rememberPreview(t) {
-  if (!t?.ready || t.error || t.previewing || !t.view) return;
-  const url = t.url;
-  t.previewing = true;
+  if (!prefs.previews || !t?.ready || t.error || t.departing || !t.view) return;
+  const view = t.view,
+    url = t.url,
+    ticket = Symbol();
+  t.capture = ticket;
   try {
-    const pic = await call("preview", t.view.getWebContentsId());
-    if (pic && t.url === url) {
+    const pic = await call("preview", view.getWebContentsId());
+    if (
+      pic &&
+      prefs.previews &&
+      t.view === view &&
+      t.capture === ticket &&
+      t.url === url &&
+      !t.departing
+    ) {
       t.preview = pic;
       side.invalidate();
+      side.refreshPreview(t);
     }
   } catch {
-  } finally {
-    t.previewing = false;
+    /* The view may have closed during capture. */
   }
+}
+function updatePreviews() {
+  for (const t of tabs) {
+    t.preview = null;
+    t.capture = null;
+  }
+  side.invalidate();
+  if (prefs.previews) rememberPreview(active);
+  else $("hover").hidden = true;
+}
+function applyZoom() {
+  for (const t of tabs) if (t.ready) t.view.setZoomFactor(prefs.pageZoom / 100);
+}
+// Hiding a guest destroys its compositor surface on some DPI settings.
+// Keep it available briefly while the last frame is copied, without
+// delaying the switch or allowing clicks on the outgoing page.
+function captureOnExit(t) {
+  const view = t.view;
+  if (!prefs.previews || !t.ready || t.error || t.departing) return;
+  const done = () => {
+    if (view.pendingExit !== done) return;
+    clearTimeout(timer);
+    view.classList.remove("capturing");
+    delete view.pendingExit;
+  };
+  const timer = setTimeout(done, 400);
+  view.pendingExit = done;
+  view.classList.add("capturing");
+  rememberPreview(t).finally(done);
 }
 function select(t) {
   if (!t) return;
@@ -290,11 +396,13 @@ function select(t) {
   $("overview").hidden = true;
   address.blur();
   if (active?.view && active !== t) {
+    captureOnExit(active);
     active.visited = Date.now();
     active.view.classList.remove("visible");
   }
   group = t.group;
   active = t;
+  spaces.track(t);
   t.visited = Date.now();
   if (t.url && !t.view) mount(t);
   if (t.view) {
@@ -332,11 +440,21 @@ function closeTab(t, record = true) {
   release(t);
   tabs = tabs.filter((x) => x !== t);
   if (t === active) {
-    select(arr[idx + 1] || arr[idx - 1] || addTab("", true));
+    const neighbor =
+      prefs.closeFocus === "previous"
+        ? arr[idx - 1]
+        : prefs.closeFocus === "recent"
+          ? arr.filter((x) => x !== t).sort((a, b) => b.visited - a.visited)[0]
+          : arr[idx + 1];
+    select(neighbor || arr[idx + 1] || arr[idx - 1] || addTab("", true));
   } else {
     renderTabs();
     remember();
   }
+}
+function openBookmark(url) {
+  if (prefs.openBookmarks && active.url) addTab(url);
+  else navigate(url);
 }
 function navigate(url, t = active) {
   if (!t || !http(url)) return;
@@ -387,7 +505,7 @@ function errors() {
       '</p><button class="blue" data-do="retry">Повторить</button></div>';
 }
 function historyEntry(t) {
-  if (env.private || !http(t.url) || t.error) return;
+  if (!prefs.saveHistory || env.private || !http(t.url) || t.error) return;
   historyList = [
     { url: t.url, title: t.title, date: Date.now() },
     ...historyList.filter((h) => h.url !== t.url),
@@ -441,6 +559,7 @@ function mount(t) {
       t.departing = true;
       if (t === active) edges.stop();
       t.preview = null;
+      t.capture = null;
       t.icon = null;
       if (t === active) {
         $("reader").hidden = true;
@@ -465,11 +584,20 @@ function mount(t) {
       historyEntry(t);
     }
   });
+  function schedulePreview() {
+    clearTimeout(t.previewTimer);
+    if (t !== active || !prefs.previews) return;
+    t.previewTimer = setTimeout(() => {
+      if (t === active && v === t.view) rememberPreview(t);
+    }, 400);
+  }
   on("dom-ready", () => {
     t.ready = true;
     t.departing = false;
     if (t === active) edges.refresh();
+    schedulePreview();
     v.setAudioMuted(t.muted);
+    if (prefs.pageZoom !== 100) v.setZoomFactor(prefs.pageZoom / 100);
     adaptive(t);
     if (t === active) stateControls();
   });
@@ -483,10 +611,7 @@ function mount(t) {
       historyEntry(t);
       remember();
       if (t === active) edges.request();
-      clearTimeout(t.previewTimer);
-      t.previewTimer = setTimeout(() => {
-        if (t === active) rememberPreview(t);
-      }, 620);
+      schedulePreview();
     }
     renderTabs();
     if (active === t) {
@@ -598,13 +723,26 @@ function renderTabs() {
 }
 let toolbarKey;
 function controls() {
-  const key = env.profiles.length + "-" + env.private;
+  const key = [
+    env.profiles.length,
+    env.private,
+    prefs.layout,
+    prefs.size === "compact",
+  ].join("-");
   if (toolbarKey === key) return stateControls();
   toolbarKey = key;
   $("left").innerHTML =
     glass(
-      button("sidebar", "PanelLeft", "Боковое меню") +
-        button("groups", "ChevronDown", "Группы вкладок", "small", 14),
+      (prefs.layout === "vertical"
+        ? button(
+            "sidebar",
+            "PanelLeft",
+            prefs.size === "compact" ? "Развернуть панель" : "Свернуть панель",
+          )
+        : "") +
+        (prefs.layout !== "vertical" || prefs.size === "compact"
+          ? button("groups", "Layers", "Рабочие пространства")
+          : ""),
     ) +
     (env.private
       ? glass(button("private", "Glasses", "Частный доступ"))
@@ -755,7 +893,7 @@ function start() {
       "Недавно посещённые",
       '<div class="recents">' +
         historyList
-          .slice(0, 4)
+          .slice(0, prefs.recentCount)
           .map(
             (h, i) =>
               '<button class="glass" data-do="recent" data-index="' +
@@ -775,7 +913,7 @@ function start() {
       "Список для чтения",
       '<div class="recents">' +
         later
-          .slice(0, 4)
+          .slice(0, prefs.recentCount)
           .map(
             (x, i) =>
               '<button class="glass" data-do="readlink" data-index="' +
@@ -823,7 +961,13 @@ function render() {
   observeGlass();
 }
 function dismiss() {
-  if (!pop.hidden && !reduced.matches && !body.classList.contains("resizing")) {
+  if (type === "settings") preferences.leave();
+  if (
+    type !== "settings" &&
+    !pop.hidden &&
+    !reduced.matches &&
+    !body.classList.contains("resizing")
+  ) {
     document.querySelectorAll(".exitMenu").forEach((n) => n.remove());
     const ghost = pop.cloneNode(true);
     ghost.removeAttribute("id");
@@ -855,7 +999,7 @@ function dismiss() {
   clearTimeout(hoverTimer);
 }
 function position() {
-  if (pop.hidden) return;
+  if (pop.hidden || type === "settings") return;
   const r = anchor?.isConnected
     ? anchor.getBoundingClientRect()
     : anchor?.x != null
@@ -873,6 +1017,7 @@ function position() {
     "px";
 }
 function show(key, el, html, cl = "") {
+  if (type === "settings") preferences.leave();
   if (el?.isConnected)
     el = { ...el.getBoundingClientRect().toJSON(), button: el };
   document.querySelectorAll(".exitMenu").forEach((n) => n.remove());
@@ -958,24 +1103,6 @@ function panel(key, el) {
   let html = "",
     cl = "",
     focus;
-  const section = (label, list, prop, describe = (x) => x) =>
-    sub(label) +
-    '<div class="seg">' +
-    list
-      .map(
-        (x) =>
-          '<button data-do="set:' +
-          prop +
-          ":" +
-          x +
-          '" class="' +
-          (prefs[prop] === x ? "on" : "") +
-          '">' +
-          esc(describe(x)) +
-          "</button>",
-      )
-      .join("") +
-    "</div>";
   switch (key) {
     case "menu":
       html =
@@ -999,7 +1126,7 @@ function panel(key, el) {
           "Профили",
           env.private,
         ) +
-        item("groups", "Folder", "Группы вкладок") +
+        item("groups", "Layers", "Рабочие пространства", "Ctrl+Shift+E") +
         item("bookmarks", "BookOpen", "Закладки", "Ctrl+B") +
         item("laterList", "Glasses", "Список для чтения") +
         item("history", "History", "История", "Ctrl+H") +
@@ -1013,43 +1140,7 @@ function panel(key, el) {
         item("settings", "Settings", "Настройки", "Ctrl+,");
       break;
     case "settings":
-      cl = "large";
-      html =
-        head("Настройки") +
-        section(
-          "Расположение вкладок",
-          ["vertical", "separate", "compact"],
-          "layout",
-          (x) =>
-            ({ vertical: "Слева", separate: "Отдельно", compact: "Компактно" })[
-              x
-            ],
-        ) +
-        section(
-          "Оформление",
-          ["system", "light", "dark"],
-          "theme",
-          (x) => ({ system: "Система", light: "Светлое", dark: "Тёмное" })[x],
-        ) +
-        section("Поиск", Object.keys(engines), "engine") +
-        toggle("glass", "Layers", "Эффект жидкого стекла") +
-        toggle("tint", "Palette", "Отражать страницу в панелях") +
-        toggle("dark", "Moon", "Затемнять светлые сайты") +
-        toggle("bar", "Star", "Панель избранного") +
-        toggle("fullURL", "Link", "Показывать адрес полностью") +
-        (prefs.layout === "separate"
-          ? toggle("always", "Rows2", "Всегда показывать ряд вкладок")
-          : "") +
-        toggle("restore", "History", "Восстанавливать вкладки при запуске") +
-        section("Выгружать неактивные вкладки", [0, 5, 20, 60], "sleep", (x) =>
-          x ? x + " мин" : "Никогда",
-        ) +
-        line +
-        item("custom", "Image", "Начальная страница") +
-        item("privacy", "Shield", "Конфиденциальность") +
-        item("profiles", "UserRound", "Профили", "", env.private) +
-        sub("Lume " + env.version + "   ·   Chromium " + env.chromium);
-      break;
+      return preferences.open();
     case "custom":
       cl = "large";
       html =
@@ -1137,25 +1228,7 @@ function panel(key, el) {
         item("print", "Printer", "Печать…", "", off);
       break;
     case "groups":
-      html =
-        head("Группы вкладок") +
-        groups
-          .map((x, i) =>
-            item(
-              "group:" + i,
-              "Folder",
-              x,
-              (x === group ? "✓  " : "") +
-                tabs.filter((v) => v.group === x).length,
-            ),
-          )
-          .join("") +
-        line +
-        item("addGroup", "FolderPlus", "Новая группа") +
-        (group !== groups[0]
-          ? item("delGroup", "Trash2", "Расформировать группу")
-          : "") +
-        item("overview", "LayoutGrid", "Обзор вкладок");
+      html = spaces.menu();
       break;
     case "profiles":
       html =
@@ -1198,7 +1271,7 @@ function panel(key, el) {
         ) +
         line +
         (groups.length > 1
-          ? sub("Переместить в группу") +
+          ? sub("Переместить в пространство") +
             groups
               .map((x, i) =>
                 x !== group ? item("move:" + i, "Folder", x) : "",
@@ -1296,10 +1369,14 @@ function panel(key, el) {
       focus = "name";
       break;
     }
-    case "addProfile":
+    case "renameSpace":
     case "addGroup":
+      html = spaces.editor(key === "renameSpace");
+      focus = "name";
+      break;
+    case "addProfile":
       html =
-        head(key === "addGroup" ? "Новая группа" : "Новый профиль") +
+        head("Новый профиль") +
         textField("name", "", "Название") +
         '<div class="actions"><button class="blue" data-do="create">Создать</button></div>';
       focus = "name";
@@ -1436,12 +1513,15 @@ function suggestions() {
     if (!url) return dismiss();
     push(q, url === searchURL(q) ? prefs.engine : "Перейти", url);
   }
-  for (const t of tabs) {
+  for (const t of prefs.suggestTabs ? tabs : []) {
     if (choices.length >= 9) break;
     if (t !== active && t.url && (t.title + t.url).toLowerCase().includes(low))
-      push(t.title, "Перейти к вкладке", t.url, t);
+      push(t.title, "Перейти к вкладке · " + t.group, t.url, t);
   }
-  for (const list of [bookmarks, historyList]) {
+  for (const list of [
+    prefs.suggestBookmarks ? bookmarks : [],
+    prefs.suggestHistory ? historyList : [],
+  ]) {
     for (const x of list) {
       if (choices.length >= 9) break;
       if ((x.title + x.url).toLowerCase().includes(low))
@@ -1567,17 +1647,12 @@ async function overview() {
     [{ transform: "translateY(25px) scale(.94)" }, { transform: "none" }],
     280,
   );
-  for (const t of current()) {
-    if (ov.hidden) return;
-    if (!t.ready || (t.preview && t !== active)) continue;
-    try {
-      const pic = await call("preview", t.view.getWebContentsId());
-      if (pic) {
-        t.preview = pic;
-        const el = ov.querySelector('[data-do="pick:' + t.id + '"]');
-        if (el) el.innerHTML = '<img src="' + pic + '">';
-      }
-    } catch {}
+  if (prefs.previews && active.ready) {
+    const t = active;
+    await rememberPreview(t);
+    const el = ov.querySelector('[data-do="pick:' + t.id + '"]');
+    if (!ov.hidden && el && t.preview)
+      el.innerHTML = '<img src="' + esc(t.preview) + '">';
   }
 }
 async function act(code, el) {
@@ -1588,7 +1663,12 @@ async function act(code, el) {
   const tab = byId(el?.closest?.("[data-tab]")?.dataset.tab) || t;
   const list = current();
   const idx = Number(el?.dataset?.index);
-  if (side.actHere(a, k, el)) return;
+  if (
+    spaces.actHere(a, k, el) ||
+    preferences.handle(a, k, el) ||
+    side.actHere(a, k, el)
+  )
+    return;
   if (
     [
       "menu",
@@ -1604,6 +1684,7 @@ async function act(code, el) {
       "custom",
       "privacy",
       "clear",
+      "renameSpace",
       "addGroup",
       "addProfile",
     ].includes(a)
@@ -1704,7 +1785,6 @@ async function act(code, el) {
           error: null,
           icon: null,
           loading: false,
-
           preview: null,
         });
         select(t);
@@ -1730,10 +1810,8 @@ async function act(code, el) {
       else v.reload();
       break;
     case "sidebar":
-      if (prefs.layout !== "vertical") return panel("bookmarks", el);
-      if (prefs.width >= 144) prefs.wideWidth = prefs.width;
-      prefs.width = prefs.width >= 144 ? 84 : prefs.wideWidth || 236;
-      apply();
+      if (prefs.layout !== "vertical") return;
+      setSize(prefs.size === "compact" ? prefs.expanded : "compact");
       break;
     case "mute":
     case "toggleSound": {
@@ -1752,42 +1830,44 @@ async function act(code, el) {
       closeTab(byId(k));
       $("overview").hidden = true;
       return overview();
-    case "group":
-      group = groups[k];
-      select(current()[0] || addTab("", true));
-      break;
-    case "delGroup":
-      for (const x of list) x.group = groups[0];
-      groups = groups.filter((x) => x !== group);
-      select(t);
-      break;
-    case "move":
-      selected.group = groups[k];
-      if (selected === active) select(current()[0] || addTab("", true));
-      else renderTabs();
-      remember();
-      break;
     case "create": {
       const name = $("name").value.trim().slice(0, 40);
       if (!name) return toast("Введите название");
       if (type === "addProfile") call("createProfile", name);
-      else if (!groups.includes(name)) {
-        groups.push(name);
-        group = name;
-        addTab();
-      } else return toast("Группа уже существует");
+      else return spaces.create(name);
       break;
     }
     case "set":
-      prefs[k] = k === "sleep" ? Number(val) : val;
+      if (k === "size") {
+        setSize(val);
+        if (type === "tabTools") dismiss();
+        return;
+      }
+      prefs[k] = [
+        "sleep",
+        "readerSize",
+        "readerWidth",
+        "pageZoom",
+        "recentCount",
+      ].includes(k)
+        ? Number(val)
+        : val;
+      if (k === "pageZoom") applyZoom();
       apply();
       return;
     case "toggle":
       prefs[k] = !prefs[k];
       if (k === "dark") tabs.forEach(adaptive);
-
+      if (k === "restore" && !env.private)
+        call("save", "spaces", spaces.serialize(false));
+      if (k === "previews") updatePreviews();
+      if (k === "hoverCards" && !prefs.hoverCards) {
+        clearTimeout(hoverTimer);
+        $("hover").hidden = true;
+      }
       apply();
       if (type === "privacy") panel("privacy", anchor);
+      if (type === "tabTools") dismiss();
       return;
     case "exception": {
       const h = host(t.url);
@@ -1811,7 +1891,7 @@ async function act(code, el) {
       choose(choices[k]);
       break;
     case "fav":
-      navigate(bookmarks.filter((x) => x.fav)[idx].url);
+      openBookmark(bookmarks.filter((x) => x.fav)[idx].url);
       break;
     case "recent":
       navigate(historyList[idx].url);
@@ -1934,7 +2014,7 @@ async function act(code, el) {
     case "revoke":
       call("revoke");
       toast("Разрешения сброшены");
-      break;
+      return;
     case "confirmClear":
       historyList = [];
       closed = [];
@@ -1989,7 +2069,7 @@ async function act(code, el) {
       if (v) {
         const zoom =
           a === "reset"
-            ? 1
+            ? prefs.pageZoom / 100
             : Math.min(
                 3,
                 Math.max(
@@ -2044,8 +2124,10 @@ document.addEventListener("click", (e) => {
 document.addEventListener("keydown", (e) => {
   if (
     e.key === "Enter" &&
+    e.target.tagName === "INPUT" &&
+    !e.isComposing &&
     e.target.closest("#popover") &&
-    ["addGroup", "addProfile", "edit"].includes(type)
+    ["addGroup", "renameSpace", "addProfile", "edit"].includes(type)
   )
     act(type === "edit" ? "saveBookmark" : "create");
 });
@@ -2109,7 +2191,9 @@ document.addEventListener("drop", (e) => {
   const i = tabs.findIndex((t) => t.id === drag),
     j = tabs.findIndex((t) => t.id === +node.dataset.tab);
   if (i !== j && i >= 0 && j >= 0) {
+    const pinned = tabs[j].pinned;
     const [from] = tabs.splice(i, 1);
+    from.pinned = pinned;
     tabs.splice(j, 0, from);
     renderTabs();
     remember();
@@ -2128,7 +2212,7 @@ $("resize").onpointerdown = (e) => {
   side.selectTab();
   renderTabs();
   bar.onpointermove = (ev) => {
-    prefs.width = Math.max(84, Math.min(360, ev.clientX));
+    prefs.width = Math.max(84, Math.min(390, ev.clientX));
     body.style.setProperty("--rail", prefs.width + "px");
     body.classList.toggle("wide", prefs.width >= 144);
     fitWindow();
@@ -2136,23 +2220,19 @@ $("resize").onpointerdown = (e) => {
   bar.onlostpointercapture = () => {
     body.classList.remove("resizing");
     bar.onpointermove = null;
-    if (prefs.width >= 144) prefs.wideWidth = prefs.width;
-    else prefs.width = 84;
-    apply();
+    setSize(nearestSize(prefs.width));
   };
 };
 document.addEventListener("mouseover", (e) => {
   const tab = e.target.closest("[data-tab]");
-  if (!tab || tab.contains(e.relatedTarget)) return;
+  if (!tab || !prefs.hoverCards || tab.contains(e.relatedTarget)) return;
   clearTimeout(hoverTimer);
   hoverTimer = setTimeout(async () => {
     const t = tabs.find((x) => x.id === +tab.dataset.tab);
-    if (!t || !tab.matches(":hover") || drag || type) return;
-    if (t.ready && !t.preview)
-      t.preview = await call("preview", t.view.getWebContentsId()).catch(
-        () => null,
-      );
-    if (!tab.matches(":hover") || type) return;
+    if (!t || !tab.matches(":hover") || drag || type || !prefs.hoverCards)
+      return;
+    if (t.ready && !t.preview && t === active) await rememberPreview(t);
+    if (!tab.matches(":hover") || type || !prefs.hoverCards) return;
     const r = tab.getBoundingClientRect(),
       h = $("hover");
     h.innerHTML =
@@ -2166,7 +2246,9 @@ document.addEventListener("mouseover", (e) => {
     h.style.left =
       Math.min(
         innerWidth - 260,
-        prefs.layout === "vertical" ? r.right + 8 : r.left,
+        prefs.layout === "vertical"
+          ? $("list").getBoundingClientRect().right + 8
+          : r.left,
       ) + "px";
     h.style.top =
       Math.min(
@@ -2188,7 +2270,7 @@ window.addEventListener("resize", () => {
 });
 function fitWindow() {
   const constrained =
-    innerWidth < 920 &&
+    innerWidth < 1030 &&
     prefs.layout === "vertical" &&
     prefs.width > innerWidth - 650;
   body.classList.toggle("constrained", constrained);
@@ -2216,7 +2298,11 @@ function events(a, ...args) {
     if (x === "later") later = y;
     if (x === "history") historyList = y;
     if (x === "prefs") {
+      const old = prefs;
       prefs = getPrefs(y);
+      if (prefs.previews !== old.previews) updatePreviews();
+      if (prefs.pageZoom !== old.pageZoom) applyZoom();
+      if (type === "settings") preferences.refresh();
       tabs.forEach(adaptive);
       remember();
     }
@@ -2225,7 +2311,7 @@ function events(a, ...args) {
   } else if (a === "profiles") {
     env.profiles = x;
     render();
-  } else if (a === "open") addTab(x, y);
+  } else if (a === "open") addTab(x, y || prefs.newBackground);
   else if (a === "search") addTab(searchURL(x));
   else if (a === "video") {
     body.classList.toggle("video", x);
@@ -2241,7 +2327,8 @@ function events(a, ...args) {
     else downloads.unshift(x);
     stateControls();
     showFiles();
-    if (x.status === "completed") toast("Загрузка завершена");
+    if (prefs.notifyDownload && x.status === "completed")
+      toast("Загрузка завершена");
   } else act(a);
 }
 async function boot() {
@@ -2261,8 +2348,8 @@ async function boot() {
         return parsed && !parsed.username && !parsed.password;
       })
     : [];
+  spaces.restore(old, s.spaces);
   if (restored.length) {
-    if (Array.isArray(old.groups) && old.groups.length) groups = old.groups;
     tabs = restored.map((t) => ({
       ...t,
       group: groups.includes(t.group) ? t.group : groups[0],
@@ -2280,11 +2367,10 @@ async function boot() {
         t.ready &&
         t !== active &&
         !t.sound &&
-        !t.pinned &&
+        (!t.pinned || prefs.sleepPinned) &&
         Date.now() - t.visited > prefs.sleep * 60000
       ) {
         release(t);
-        t.preview = null;
       }
   }, 60000);
 }

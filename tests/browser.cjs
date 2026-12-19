@@ -45,7 +45,11 @@ function ok(title) {
 async function launch() {
   const start = performance.now();
   app = await _electron.launch({
-    args: ["--user-data-dir=" + userDir, process.argv[2] || "."],
+    args: [
+      "--user-data-dir=" + userDir,
+      ...(process.env.LUME_SOFTWARE ? ["--disable-gpu"] : []),
+      process.argv[2] || ".",
+    ],
     timeout: 20000,
   });
   app.process().stdout.on("data", (b) => console.log(String(b)));
@@ -222,6 +226,7 @@ async function test() {
   await click("dismiss");
   await click("settings");
   await shot("settings");
+  await click("prefCategory:tabs");
   for (const layout of ["separate", "compact", "vertical"]) {
     await click("set:layout:" + layout);
     await page.waitForTimeout(250);
@@ -229,13 +234,13 @@ async function test() {
     await shot(layout);
   }
   ok("overview and 3 tab layouts");
-  await click("privacy");
+  await click("prefCategory:security");
   await click("toggle:gpc");
   await click("dismiss");
   await navigate(base + "/privacy");
   assert(requests.some((x) => x.path === "/privacy" && x.gpc === "1"));
   await click("settings");
-  await click("privacy");
+  await click("prefCategory:security");
   await click("toggle:gpc");
   await click("dismiss");
   await navigate(base + "/no-gpc");
@@ -249,7 +254,8 @@ async function test() {
   await click("groups");
   await click("group:0");
   await wait(() => group !== "Проект");
-  ok("tab groups");
+  assert.equal(await ui(() => active.url), base + "/no-gpc");
+  ok("workspace remembers its last active tab");
   await js("localStorage.setItem('check','public')");
   await key("Control+Shift+n");
   await page.waitForTimeout(1700);
@@ -428,7 +434,169 @@ async function test() {
       return tab.top >= rail.top - 1 && tab.bottom <= rail.bottom + 1;
     }),
   );
-  ok("36 tabs, vertical scrolling and keyboard switching");
+  assert(
+    await ui(() => {
+      const cards = Array.from(document.querySelectorAll("#list .panorama"));
+      return cards.every(
+        (el, i) =>
+          !cards[i + 2] ||
+          el.offsetTop + el.offsetHeight <= cards[i + 2].offsetTop,
+      );
+    }),
+  );
+  ok(
+    "36 tabs, non-overlapping rows, vertical scrolling and keyboard switching",
+  );
+  await app.close();
+  const names = ["Вкладки", "Работа"];
+  const items = Array.from({ length: 6 }, (_, i) => ({
+    id: i + 1,
+    title: "Проверка " + i,
+    url: i === 2 ? base + "/two" : "",
+    group: names[+(i === 5)],
+    pinned: i === 0,
+    muted: false,
+  }));
+  fs.writeFileSync(
+    userDir + "/browser.json",
+    JSON.stringify({
+      last: "home",
+      profiles: [{ id: "home", name: "Тест" }],
+      home: {
+        prefs: { width: 236 },
+        session: { items, active: 3, groups: names },
+      },
+    }),
+  );
+  await launch();
+  await wait(() => active.ready && !active.loading);
+  assert.deepEqual(
+    await ui(() => [group, groups, active.id, current().length]),
+    ["Личное", ["Личное", "Работа"], 3, 5],
+  );
+  const count = (selector) => page.locator(selector + ":visible").count();
+  for (const action of ["overview", "sidebar", "new"])
+    assert.equal(await count('[data-do="' + action + '"]'), 1);
+  assert.equal(await count("#list .pinned + .pinRule + .panorama"), 1);
+  ok("1.1 group migration, unique controls and pinned separator");
+  for (const [size, width, columns] of [
+    ["medium", 280, 2],
+    ["large", 390, 3],
+    ["small", 182, 1],
+    ["compact", 84, 0],
+    ["small", 182, 1],
+  ]) {
+    if (size === "compact" || (await ui(() => prefs.size === "compact")))
+      await click("sidebar");
+    else if (size !== "medium") {
+      await click("tabTools");
+      await click("set:size:" + size);
+    }
+    await page.waitForTimeout(430);
+    assert.deepEqual(
+      await ui(() => {
+        const cards = [...document.querySelectorAll("#list .panorama")];
+        const rail = document.querySelector("aside").getBoundingClientRect();
+        return [
+          prefs.size,
+          rail.width,
+          rail.left,
+          rail.top,
+          innerHeight - rail.height,
+          cards.filter((c) => c.offsetTop === cards[0].offsetTop).length,
+        ];
+      }),
+      [size, width, 0, 0, 0, columns],
+    );
+  }
+  ok("flush sidebar, four sizes, grid columns and last expanded size");
+  await click("settings");
+  assert.equal(await count("#popover .settingsNav .item"), 9);
+  await page.locator("#prefSearch").fill("масштаб");
+  await page.selectOption('[data-pref="pageZoom"]', "125");
+  await wait(() => active.view.getZoomFactor() > 1.2);
+  await click("prefCategory:permissions");
+  await click("toggle:noNotifications");
+  await click("prefCategory:tabs");
+  await click("toggle:previews");
+  assert.equal(await count("#list .panorama"), 0);
+  assert(await ui(() => !tabs.some((t) => t.preview)));
+  await click("toggle:previews");
+  await click("set:size:large");
+  await click("prefCategory:web");
+  await page.selectOption('[data-pref="popupPolicy"]', "block");
+  await click("dismiss");
+  assert.equal(await js("Notification.requestPermission()"), "denied");
+  await js('window.open("/ignored")');
+  await page.waitForTimeout(300);
+  assert.equal(await ui(() => tabs.length), 6);
+  ok(
+    "settings search, zoom, preview privacy and blocked notifications and popups",
+  );
+  await key("Control+Shift+e");
+  await click("group:1");
+  await wait(() => group === "Работа" && active.id === 6);
+  await click("groups");
+  await click("renameSpace");
+  await page.locator("#name").fill("Учёба");
+  await click("spaceColor:4");
+  await click("spaceMark:3");
+  await click("create");
+  await wait(() => group === "Учёба");
+  await key("Control+Alt+Left");
+  await wait(() => active.id === 3);
+  await page.locator('#list [data-tab="1"]').click({ button: "right" });
+  await click("move:1");
+  await key("Control+Alt+Right");
+  await wait(() => group === "Учёба");
+  assert.deepEqual(
+    await ui(() => [
+      active.id,
+      current().map((t) => t.id),
+      current()[0].pinned,
+    ]),
+    [6, [1, 6], true],
+  );
+  ok("workspace shortcuts, rename, move a pinned tab, preserve active tab");
+  await page.waitForTimeout(380);
+  await app.close();
+  const saved = JSON.parse(
+    fs.readFileSync(userDir + "/browser.json", "utf8"),
+  ).home;
+  assert(!JSON.stringify(saved.session).includes("data:image/"));
+  await launch();
+  assert.deepEqual(
+    await ui(() => [
+      group,
+      active.id,
+      prefs.size,
+      prefs.pageZoom,
+      prefs.noNotifications,
+      spaces.serialize()[1],
+    ]),
+    [
+      "Учёба",
+      6,
+      "large",
+      125,
+      true,
+      { name: "Учёба", color: 4, mark: 3, last: 6 },
+    ],
+  );
+  await click("groups");
+  await click("group:0");
+  await wait(() => active.id === 3 && active.ready);
+  assert.equal(await ui(() => active.url), base + "/two");
+  await click("groups");
+  await click("mergeSpace");
+  await click("mergeInto:1");
+  assert.deepEqual(
+    await ui(() => [group, groups.length, current().length, active.id]),
+    ["Учёба", 1, 6, 3],
+  );
+  ok(
+    "settings and workspace persistence, restore and merge without losing tabs",
+  );
   assert.deepEqual(errors, []);
   console.log("All checks passed", passed);
 }

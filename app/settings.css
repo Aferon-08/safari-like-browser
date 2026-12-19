@@ -1,0 +1,269 @@
+#settingsShade {
+  position: fixed;
+  inset: 0;
+  z-index: 18;
+  background: #0b15273b;
+  animation: appear 0.15s ease-out;
+}
+#popover.settingsPane {
+  display: grid;
+  grid-template-columns: clamp(205px, 22vw, 240px) minmax(0, 1fr);
+  position: fixed;
+  inset: 0 !important;
+  margin: auto;
+  width: min(910px, 94vw);
+  height: min(674px, 92vh);
+  max-height: 92vh;
+  border-radius: 23px;
+  padding: 0;
+  overflow: hidden;
+  box-shadow:
+    0 24px 90px #0d183853,
+    0 0 0 0.6px var(--edge),
+    0 2px 7px #0001;
+  background: var(--surface);
+  backdrop-filter: blur(32px) saturate(145%);
+  --tile: color-mix(in srgb, var(--paper) 80%, white);
+}
+body.dark #popover.settingsPane {
+  --tile: #303135;
+}
+body.plain #popover.settingsPane {
+  backdrop-filter: none;
+}
+.settingsNav {
+  min-height: 0;
+  overflow: auto;
+  padding: 25px 13px 18px;
+  border-right: 1px solid var(--line);
+}
+.settingsNav h2,
+.prefTitle h2 {
+  font-size: 21px;
+  letter-spacing: -0.45px;
+  margin: 0;
+  font-weight: 650;
+  line-height: 28px;
+}
+.settingsNav h2 {
+  margin: 0 10px;
+}
+.settingsNav label {
+  display: flex;
+  align-items: center;
+  margin: 19px 4px 22px;
+  padding: 0 10px;
+  gap: 5px;
+  background: var(--hover);
+  border-radius: 10px;
+  color: var(--muted);
+  height: 33px;
+}
+.settingsNav label:focus-within {
+  outline: 2px solid color-mix(in srgb, var(--blue) 65%, transparent);
+}
+.settingsNav input {
+  width: 100%;
+  font-size: 13px;
+  color: var(--ink);
+}
+.settingsNav .item {
+  height: 37px;
+  border-radius: 10px;
+  gap: 10px;
+  margin: 2px 0;
+  font-size: 13.5px;
+}
+.settingsNav .item:hover:not(.on) {
+  background: var(--hover);
+  color: var(--ink);
+}
+.settingsNav .item:not(.on) svg {
+  color: var(--soft);
+}
+.settingsNav .item small:empty {
+  display: none;
+}
+.settingsNav .item:last-child {
+  margin-top: 15px;
+}
+.settingsMain {
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.prefTitle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 23px 24px 16px 31px;
+  flex: none;
+}
+.prefTitle button {
+  background: var(--hover);
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+}
+#settingsBody {
+  overflow: auto;
+  min-height: 0;
+  flex: 1;
+  padding: 0 29px 25px 31px;
+}
+.prefGroup {
+  margin: 8px 0 24px;
+}
+.prefGroup h3 {
+  margin: 0 0 9px 3px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--muted);
+  font-weight: 600;
+}
+.prefGroup > div {
+  background: var(--tile);
+  border-radius: 15px;
+  padding: 0 16px;
+  box-shadow:
+    0 0 0 0.75px var(--line),
+    0 2px 3px #172b4110;
+}
+.prefGroup > div > :not(:last-child) {
+  border-bottom: 1px solid var(--line);
+}
+.prefRow,
+.prefGroup .item {
+  display: flex;
+  width: 100%;
+  text-align: left;
+  align-items: center;
+  min-height: 49px;
+  justify-content: space-between;
+  white-space: normal;
+  padding: 12px 0;
+  font-size: 14px;
+  border-radius: 0;
+  height: auto;
+  gap: 16px;
+}
+.prefGroup .item > svg {
+  color: var(--blue);
+}
+.prefGroup .item:hover:not(:disabled),
+.prefRow.setting:hover:not(:disabled) {
+  background: transparent;
+  color: var(--blue);
+}
+.prefGroup .item:hover:not(:disabled) small {
+  color: var(--muted);
+}
+.prefGroup .item span {
+  overflow-wrap: anywhere;
+}
+.prefGroup .item small {
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.prefRow span,
+.prefRow > div {
+  min-width: 0;
+  flex: 1;
+}
+.prefRow small,
+.prefHint {
+  display: block;
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.45;
+  margin: 4px 0 0;
+  font-weight: 400;
+}
+.prefHint {
+  margin: 0;
+  padding: 14px 0;
+}
+.prefRow select {
+  max-width: 48%;
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 8px;
+  font-size: 13px;
+}
+.prefBlock {
+  padding: 15px 0;
+}
+.prefBlock strong {
+  font-weight: 500;
+  font-size: 14px;
+}
+.prefBlock .seg {
+  margin: 11px 0 0;
+  border-radius: 11px;
+  background: var(--hover);
+}
+.prefBlock .seg button {
+  border-radius: 8px;
+  font-size: 13px;
+  height: 32px;
+}
+.prefBlock .seg .on {
+  box-shadow: 0 1px 4px #0d234329;
+  background: var(--tile);
+  color: var(--blue);
+  font-weight: 600;
+}
+.dark .prefBlock .seg .on {
+  color: #84bfff;
+  background: #46474e;
+}
+.prefRow .switch,
+.prefRow .switch:after {
+  transition:
+    background-color 0.15s,
+    left 0.16s var(--flow);
+}
+.prefGroup .walls {
+  padding: 14px 0;
+  margin: 0;
+}
+.prefGroup .walls button {
+  flex: 1;
+  min-width: 0;
+}
+.sampleText {
+  margin: 0;
+  padding: 20px 0;
+  font-size: var(--reader-size);
+  font-family: var(--reader-font);
+}
+.prefGroup kbd {
+  font-size: 13px;
+  color: var(--muted);
+}
+@media (max-width: 840px) {
+  #settingsBody {
+    padding: 0 16px 15px;
+  }
+  .settingsNav {
+    padding: 18px 7px;
+  }
+  .settingsNav .item {
+    font-size: 13px;
+    gap: 7px;
+    padding: 0 7px;
+  }
+  .prefTitle {
+    padding: 16px;
+  }
+  .prefBlock .seg button {
+    font-size: 12px;
+    padding: 0 2px;
+  }
+}

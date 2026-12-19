@@ -200,7 +200,12 @@ async function run() {
   await color(B, [250, 197, 0, 255]);
   await color(C, blue);
   await color(D, [248, 248, 248, 255]);
-  check("independent spatial samples along top and left");
+  await page.waitForFunction(
+    () => document.querySelector("#list .snapshot img")?.naturalWidth > 0,
+  );
+  check(
+    "initial site preview and independent spatial samples along top and left",
+  );
   await js('document.querySelector("img").src="/image"');
   await color(D, [221, 34, 204, 255]);
   await color(A, red);
@@ -224,6 +229,34 @@ async function run() {
   await pause(400);
   await color(A, red);
   check("rapid switches reject obsolete samples");
+  for (
+    let pass = 0;
+    pass < Number(process.env.LUME_CAPTURE_PASSES || 2);
+    pass++
+  ) {
+    await ui(() => rememberPreview(active));
+    await js("scrollTo(0,130)");
+    await color(A, blue);
+    await ui(() => select(tabs[1]));
+    await page.waitForFunction(
+      () => {
+        const img = document.querySelector(
+          "#list .panorama:not(.chosen) .snapshot img",
+        );
+        if (!img?.naturalWidth) return false;
+        const ctx = document.createElement("canvas").getContext("2d");
+        ctx.drawImage(img, 0, 0);
+        const [r, g, b] = ctx.getImageData(12, 5, 1, 1).data;
+        return b > 190 && r < 50;
+      },
+      null,
+      { timeout: 4000 },
+    );
+    await ui(() => select(tabs[0]));
+    await js("scrollTo(0,0)");
+    await color(A, red);
+  }
+  check("the thumbnail contains the last scrolled viewport on exit");
   await ui(() => {
     prefs.tint = false;
     apply();
@@ -245,14 +278,26 @@ async function run() {
   await color(A, red);
   const input = page.locator("#sideQuery");
   await input.fill("СИЯНИЕ");
-  assert.equal(await page.locator("#list .tab").count(), 1);
-  await input.press("Enter");
+  assert.equal(await page.locator("#shelf .bookRow").count(), 0);
+  assert(await page.locator("#list").isHidden());
+  await input.press("Escape");
+  await ui(() => select(tabs[1]));
   await color(A, green);
-  assert.equal(await input.inputValue(), "");
-  check("tab search and keyboard selection");
   await ui(() => act("bookmark"));
   await page.locator("#bookFolder").fill("Поездки");
   await click('[data-do="saveBookmark"]');
+  await ui(() => select(tabs[0]));
+  await color(A, red);
+  await input.fill("СИЯНИЕ");
+  assert.equal(await page.locator("#shelf .bookRow").count(), 1);
+  await input.press("Enter");
+  await color(A, green);
+  assert.equal(await input.inputValue(), "");
+  check("sidebar finds bookmarks and ignores unbookmarked tabs");
+  await ui((url) => navigate(url), url);
+  await color(A, red);
+  await ui(() => select(tabs[1]));
+  await color(A, green);
   await click('#rail [data-do="bookmarks"]');
   await click('[data-do="folder:2"]');
   assert.equal(await page.locator("#shelf .bookRow").count(), 1);
@@ -285,7 +330,7 @@ async function run() {
     apply();
   });
   await color(A, red);
-  await click('[data-do="sideFold"]');
+  await click('[data-do="sidebar"]');
   await pause(420);
   assert(
     await ui(
@@ -300,7 +345,7 @@ async function run() {
   check("theme, collapse, resize and expand");
   const handle = await page.locator("#resize").boundingBox();
   const grab = handle.x + handle.width / 2;
-  for (const width of [294, 236]) {
+  for (const width of [185, 280]) {
     const x = await ui(() => document.querySelector("aside").offsetWidth);
     await page.mouse.move(x, handle.y + 80);
     await page.mouse.down();
@@ -317,14 +362,26 @@ async function run() {
     await page.waitForFunction(
       () => !document.body.classList.contains("resizing"),
     );
+    await pause(370);
+    assert.equal(
+      await ui(() => document.querySelector("aside").offsetWidth),
+      width === 185 ? 182 : 280,
+    );
   }
-  assert(Math.abs(grab - 236) < 3);
-  assert.equal(await ui(() => prefs.wideWidth), 236);
+  assert(Math.abs(grab - 280) < 3);
+  assert.equal(await ui(() => prefs.width), 280);
   check("divider follows the pointer and saves its width");
   await ui(() => {
     addTab("", true);
   });
   assert.equal(await page.locator("#list [data-tab]").count(), 3);
+  assert(
+    await ui(() =>
+      getComputedStyle(
+        document.querySelector("#list .wallThumb"),
+      ).backgroundImage.includes("coast.jpg"),
+    ),
+  );
   await pause(40);
   assert(
     await ui(
@@ -347,7 +404,7 @@ async function run() {
   await pause(420);
   assert.equal(
     await ui(() => document.querySelector("aside").offsetWidth),
-    236,
+    280,
   );
   await color(A, red);
   check("reverse width transition without losing the active page");

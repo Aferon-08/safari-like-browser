@@ -8,7 +8,7 @@ function motion(node, frames, ms = 200, easing = easeOut) {
 const side = (() => {
   const list = $("list"),
     shelf = $("shelf"),
-    head = $("sideHead"),
+    sideHeading = $("sideHead"),
     search = $("sideSearch");
   let books = false,
     folder = "",
@@ -20,17 +20,13 @@ const side = (() => {
   let wasWide,
     filter = "";
   const nodes = new Map();
-  head.innerHTML =
-    '<div class="sideTools">' +
-    button("overview", "Copy", "Обзор вкладок", "", 15) +
-    button("sideFold", "PanelLeft", "Свернуть панель", "", 16) +
-    '</div><div class="sideTitle"></div>';
+  sideHeading.innerHTML = '<div class="sideTitle"></div>';
   search.innerHTML =
     ico("Search", 13) +
     '<input type="search" autocomplete="off" id="sideQuery" spellcheck="false">' +
     button("resetSearch", "CircleX", "Очистить поиск", "", 14);
   const field = $("sideQuery"),
-    title = head.lastElementChild;
+    title = sideHeading.lastElementChild;
   const selection = document.createElement("div");
   selection.id = "selection";
   const add = document.createElement("button");
@@ -38,10 +34,10 @@ const side = (() => {
   add.dataset.do = "new";
   add.title = "Новая вкладка";
   add.innerHTML = ico("Plus", 16) + "<span>Новая вкладка</span>";
-  const noHits = document.createElement("p");
-  noHits.className = "empty";
-  noHits.textContent = "Нет совпадений";
-  list.append(selection, noHits, add);
+  const divider = document.createElement("div");
+  divider.className = "pinRule";
+  divider.setAttribute("role", "separator");
+  list.append(selection, add);
   function reset() {
     field.value = filter = "";
     search.lastElementChild.hidden = true;
@@ -50,21 +46,15 @@ const side = (() => {
   function filterRows() {
     filter = field.value.trim().toLowerCase();
     search.lastElementChild.hidden = !field.value;
-    if (books) renderBooks();
-    else renderTabs();
-    (books ? shelf : list).scrollTop = 0;
+    renderedBooks = null;
+    renderTabs();
+    if (!shelf.hidden) shelf.scrollTop = 0;
+    else ensureVisible();
   }
   field.addEventListener("input", filterRows);
   field.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") {
-      const row = books
-        ? shelf.querySelector("[data-do^='goBook:']")
-        : list.querySelector(".tab");
-      if (row) {
-        reset();
-        row.click();
-      }
-    }
+    if (e.key === "Enter" && !shelf.hidden)
+      shelf.querySelector(".bookRow button")?.click();
   });
   const matches = (x) =>
     !filter || (x.title + " " + x.url).toLowerCase().includes(filter);
@@ -84,15 +74,14 @@ const side = (() => {
     reset();
     renderedBooks = null;
     if (books && prefs.width < 144) {
-      prefs.width = prefs.wideWidth || 236;
-      apply();
+      setSize(prefs.expanded);
     } else renderTabs();
     reveal(books ? shelf : list, books ? 1 : -1);
     reveal(title, books ? 1 : -1);
     if (!books) ensureVisible();
   }
   function caption(count) {
-    const place = books ? "Поиск в закладках" : "Поиск по вкладкам";
+    const place = "Поиск по закладкам";
     if (field.placeholder !== place) {
       field.placeholder = place;
       field.setAttribute("aria-label", place);
@@ -103,14 +92,22 @@ const side = (() => {
         esc(folder || "Закладки") +
         "</strong>" +
         button("bookTools", "Ellipsis", "Действия с закладками", "round", 15)
-      : '<button class="groupname" data-do="groups"><strong>' +
+      : '<button class="groupname" title="Рабочие пространства (Ctrl+Shift+E)" data-do="groups">' +
+        spaces.badge() +
+        "<strong>" +
         esc(group) +
         "</strong>" +
         ico("ChevronDown", 12) +
         "</button><small>" +
         count +
         "</small>" +
-        button("tabTools", "Ellipsis", "Действия с вкладками", "round", 15);
+        button(
+          "tabTools",
+          "SlidersHorizontal",
+          "Размер боковой панели",
+          "round",
+          15,
+        );
     if (title.dataset.label !== label) {
       title.innerHTML = label;
       title.dataset.label = label;
@@ -119,6 +116,10 @@ const side = (() => {
       .querySelector('[data-do="bookmarks"]')
       ?.classList.toggle("on", books);
   }
+  document.querySelector("aside").addEventListener("transitionend", (e) => {
+    if (e.target === e.currentTarget && e.propertyName === "width")
+      ensureVisible();
+  });
   function ensureVisible() {
     const el = nodes.get(active.id);
     if (books || filter || !el) return;
@@ -128,10 +129,57 @@ const side = (() => {
     else if (bottom > list.scrollTop + list.clientHeight)
       list.scrollTop = bottom - list.clientHeight;
   }
+  // When the list overflows, move the add command to the toolbar.
+  function checkOverflow() {
+    const overflow = list.scrollHeight > list.clientHeight + 1;
+    list.classList.toggle("full", overflow);
+  }
+  let watched;
+  function alignSelection() {
+    const el = nodes.get(active?.id);
+    if (!el || list.hidden) return;
+    selection.style.width = el.offsetWidth + "px";
+    selection.style.height = el.offsetHeight + "px";
+    selection.style.transform =
+      "translate(" + el.offsetLeft + "px," + el.offsetTop + "px)";
+    selection.classList.toggle("cardChoice", el.classList.contains("panorama"));
+  }
+  const geometry = new ResizeObserver(() => {
+    alignSelection();
+    checkOverflow();
+  });
+  geometry.observe(list);
+  function refreshPreview(t) {
+    const el = nodes.get(t.id);
+    const box = el?.querySelector(".snapshot");
+    if (!box) return;
+    const src = t.url ? t.preview : "home";
+    if (box._source === src && box._url === t.url && box._error === t.error)
+      return;
+    box._source = src;
+    box._url = t.url;
+    box._error = t.error;
+    box.replaceChildren();
+    box.classList.toggle("wallThumb", !t.url);
+    if (!t.url) return;
+    if (t.preview && !t.error) {
+      const img = document.createElement("img");
+      img.alt = "";
+      img.draggable = false;
+      img.src = t.preview;
+      box.append(img);
+    } else if (!t.loading) {
+      const msg = document.createElement("small");
+      msg.textContent = t.error ? "Нет соединения" : host(t.url);
+      box.append(msg);
+    }
+  }
   function present(arr, mode) {
     if (mode !== "vertical") {
       for (const row of nodes.values()) row.remove();
       nodes.clear();
+      if (watched) geometry.unobserve(watched);
+      watched = null;
       lastGroup = undefined;
       books = false;
       reset();
@@ -144,18 +192,18 @@ const side = (() => {
       books = false;
       reset();
     }
-    list.hidden = books;
-    shelf.hidden = !books;
     if (lastGroup !== group) reset();
+    list.hidden = books || !!filter;
+    shelf.hidden = !list.hidden;
     caption(arr.length);
     const changedGroup = lastGroup !== group;
     const changingWidth = wide !== wasWide;
     wasWide = wide;
-    if (books) {
+    if (!shelf.hidden) {
       if (renderedBooks !== bookmarks) renderBooks();
       return;
     }
-    const items = filter ? arr.filter(matches) : arr;
+    const items = arr;
     const showMotion =
       !!lastGroup &&
       !changedGroup &&
@@ -163,17 +211,21 @@ const side = (() => {
       lastQuery === filter &&
       !reduced.matches;
     const old = new Map();
-    const order = items.map((x) => x.id).join(",");
+    const order = items.map((x) => x.id + (x.pinned ? "p" : "")).join(",");
     const moved = order !== list.dataset.order;
     if (showMotion && moved)
       for (const el of [...nodes.values(), add])
-        old.set(el, el.getBoundingClientRect().top);
+        old.set(el, el.getBoundingClientRect());
     const ids = new Set(items.map((t) => t.id));
     for (const [id, el] of nodes)
       if (!ids.has(id)) {
         if (showMotion) {
           const ghost = el.cloneNode(true);
-          ghost.className = "tab leaving";
+          ghost.classList.remove("chosen");
+          ghost.classList.add("leaving");
+          ghost.style.left = el.offsetLeft + "px";
+          ghost.style.width = el.offsetWidth + "px";
+          ghost.style.height = el.offsetHeight + "px";
           ghost.removeAttribute("data-tab");
           ghost.inert = true;
           ghost.style.top = el.offsetTop + "px";
@@ -193,10 +245,18 @@ const side = (() => {
         el.remove();
         nodes.delete(id);
       }
-    noHits.hidden = items.length > 0;
+
     let before = add;
+    const boundary = items.findIndex((t) => !t.pinned);
+    if (boundary < 1) divider.remove();
     for (let i = items.length - 1; i >= 0; i--) {
       const t = items[i];
+      if (i === boundary - 1) {
+        if (divider.nextElementSibling !== before)
+          list.insertBefore(divider, before);
+        before = divider;
+      }
+      const panorama = wide && !t.pinned && prefs.previews;
       let el = nodes.get(t.id);
       if (!el) {
         el = document.createElement("div");
@@ -216,6 +276,7 @@ const side = (() => {
       before = el;
       el.className =
         "tab" +
+        (panorama ? " panorama" : "") +
         (active === t ? " chosen" : "") +
         (t.pinned ? " pinned" : "") +
         (t.loading ? " loading" : "");
@@ -225,16 +286,19 @@ const side = (() => {
         el._title !== t.title ||
         el._icon !== t.icon ||
         el._url !== t.url ||
-        el._flags !== [t.muted, t.sound, t.loading, t.pinned].join()
+        el._flags !== [t.muted, t.sound, t.loading, t.pinned, panorama].join()
       ) {
         el._title = t.title;
         el._icon = t.icon;
         el._url = t.url;
-        el._flags = [t.muted, t.sound, t.loading, t.pinned].join();
+        el._flags = [t.muted, t.sound, t.loading, t.pinned, panorama].join();
         el.innerHTML =
-          '<span class="tabIcon">' +
-          (t.loading ? '<i class="spinner"></i>' : mark(t, 16)) +
-          '</span><span class="tabTitle">' +
+          (panorama
+            ? '<span class="snapshot"></span>'
+            : '<span class="tabIcon">' +
+              (t.loading ? '<i class="spinner"></i>' : mark(t, 16)) +
+              "</span>") +
+          '<span class="tabTitle">' +
           esc(t.title) +
           "</span>" +
           (t.pinned ? ico("Pin", 12) : "") +
@@ -249,17 +313,23 @@ const side = (() => {
             : "") +
           button("x", "X", "Закрыть вкладку", "close", 12);
       }
+      if (panorama) refreshPreview(t);
     }
+    list.classList.toggle("tiles", wide && prefs.previews);
     list.dataset.order = order;
     const chosen = nodes.get(active.id);
     selection.hidden = !chosen;
+    if (watched !== chosen) {
+      if (watched) geometry.unobserve(watched);
+      watched = chosen;
+      if (chosen) geometry.observe(chosen);
+    }
     if (chosen) {
-      const offset = chosen.offsetTop;
-      selection.style.transform = "translateY(" + offset + "px)";
+      alignSelection();
       if (active.id !== activeId && showMotion)
         motion(
           chosen.firstElementChild,
-          [{ scale: ".84" }, { scale: "1.09", offset: 0.6 }, { scale: "1" }],
+          [{ scale: ".95" }, { scale: "1.015", offset: 0.6 }, { scale: "1" }],
           220,
         );
     }
@@ -269,7 +339,7 @@ const side = (() => {
         for (const animation of el.getAnimations())
           if (!(animation instanceof CSSTransition)) animation.cancel();
       const positions = new Map(
-        rows.map((el) => [el, el.getBoundingClientRect().top]),
+        rows.map((el) => [el, el.getBoundingClientRect()]),
       );
       for (const el of rows) {
         const previous = old.get(el);
@@ -283,16 +353,18 @@ const side = (() => {
             235,
           );
         else {
-          const y = previous - positions.get(el);
-          if (y)
+          const y = previous.top - positions.get(el).top,
+            x = previous.left - positions.get(el).left;
+          if (x || y)
             motion(
               el,
-              [{ translate: "0 " + y + "px" }, { translate: "0 0" }],
+              [{ translate: x + "px " + y + "px" }, { translate: "0 0" }],
               215,
             );
         }
       }
     }
+    checkOverflow();
     if (lastGroup && changedGroup) reveal(list);
     if (moved && showMotion && chosen) ensureVisible();
     activeId = active.id;
@@ -311,7 +383,7 @@ const side = (() => {
     ];
     function thumb(x) {
       const t = tabs.find((t) => t.url === x.url);
-      if (t?.preview)
+      if (prefs.previews && t?.preview)
         return '<img class="thumb" src="' + esc(t.preview) + '" alt="">';
       return mark(t || x, 24);
     }
@@ -449,24 +521,39 @@ const side = (() => {
       change(!books);
       return true;
     }
-    if (a === "sideFold") {
-      act("sidebar", el);
-      return true;
-    }
     if (a === "tabTools") {
+      if (type === "tabTools") {
+        dismiss();
+        return true;
+      }
+      const glyphs = [
+        "PanelLeftClose",
+        "RectangleVertical",
+        "Columns2",
+        "Columns3",
+      ];
       show(
-        "tabTools",
+        a,
         el,
-        item("new", "Plus", "Новая вкладка", "Ctrl+T") +
-          item("addGroup", "FolderPlus", "Новая группа") +
-          item(
-            "undo",
-            "RotateCw",
-            "Вернуть вкладку",
-            "Ctrl+Shift+T",
-            !closed.length,
-          ) +
-          item("overview", "Copy", "Обзор вкладок"),
+        head("Размер панели") +
+          Object.keys(sizes)
+            .map((id, i) =>
+              item(
+                "set:size:" + id,
+                glyphs[i],
+                sizeNames[id],
+                prefs.size === id
+                  ? "✓"
+                  : i === 0
+                    ? "Значки"
+                    : i === 1
+                      ? "1 столбец"
+                      : i + " столбца",
+              ),
+            )
+            .join("") +
+          line +
+          toggle("previews", "Images", "Миниатюры страниц"),
       );
       return true;
     }
@@ -509,7 +596,7 @@ const side = (() => {
       const record = (a === "goBook" ? bookmarks : later)[k];
       if (record) {
         change(false);
-        navigate(record.url);
+        openBookmark(record.url);
       }
       return true;
     }
@@ -517,6 +604,7 @@ const side = (() => {
   }
   return {
     present,
+    refreshPreview,
     actHere,
     selectTab,
     ensureVisible,
