@@ -81,15 +81,3 @@ function observeGlass() {
   for (const el of document.querySelectorAll(".glass,#selection"))
     glassObserver.observe(el);
 }
-document.addEventListener(
-  "pointermove",
-  (e) => {
-    const g = e.target.closest(".glass");
-    if (!g || reduced.matches || document.body.classList.contains("plain"))
-      return;
-    const b = g.getBoundingClientRect();
-    g.style.setProperty("--x", Math.round(e.clientX - b.left) + "px");
-    g.style.setProperty("--y", Math.round(e.clientY - b.top) + "px");
-  },
-  { passive: true },
-);

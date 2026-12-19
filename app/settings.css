@@ -267,3 +267,54 @@ body.plain #popover.settingsPane {
     padding: 0 2px;
   }
 }
+#popover.quickPanel {
+  top: clamp(68px, 14vh, 138px) !important;
+  left: 50% !important;
+  translate: -50% 0;
+  width: min(640px, 86vw);
+  max-height: 78vh;
+  padding: 10px 12px 11px;
+  border-radius: 19px;
+  background: color-mix(in srgb, var(--paper) 88%, transparent);
+  box-shadow:
+    0 12px 55px #08112638,
+    0 0 0 1px var(--edge);
+}
+.quickField {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 6px 8px 10px;
+  color: var(--muted);
+}
+.quickField input {
+  flex: 1;
+  font-size: 18px;
+  line-height: 1.6;
+  outline: none;
+  min-width: 0;
+  color: var(--ink);
+}
+.quickHelp {
+  display: flex;
+  gap: 19px;
+  margin: 6px 9px 1px;
+  font-size: 12px;
+  color: var(--muted);
+}
+#quickList:not(:empty) {
+  border-top: 1px solid var(--line);
+  padding: 8px 0;
+}
+#quickList small {
+  max-width: 44%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+@media (prefers-reduced-motion: reduce) {
+  .prefRow .switch,
+  .prefRow .switch:after {
+    transition: none;
+  }
+}

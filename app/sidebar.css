@@ -63,9 +63,7 @@ body.dark {
   --soft: #e1e6ee;
   --soft-light: #12152070;
 }
-body:not(.start) #layout {
-  background: var(--bg);
-}
+
 aside {
   z-index: 3;
   isolation: isolate;
@@ -93,17 +91,6 @@ aside > .edgeLayer {
   top: 0;
   height: var(--top);
   transform: scaleX(-1.04);
-}
-aside::after {
-  content: "";
-  pointer-events: none;
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(
-    180px 110px at var(--sx, -220px) var(--sy, 0px),
-    #ffffff16,
-    transparent
-  );
 }
 body.start aside {
   background: #e8f1ff47;

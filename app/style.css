@@ -409,13 +409,13 @@ body:not([data-layout="vertical"]) header {
   border-radius: 24px;
   position: relative;
   background-color: var(--glass);
-  background-image:
-    radial-gradient(
-      120px 65px at var(--x, -160px) var(--y, 0),
-      #ffffff36,
-      transparent
-    ),
-    linear-gradient(171deg, #fff2, transparent 43%, #ffffff0c 87%, #ffffff26);
+  background-image: linear-gradient(
+    171deg,
+    #fff2,
+    transparent 43%,
+    #ffffff0c 87%,
+    #ffffff26
+  );
   box-shadow:
     var(--shadow),
     inset 0 1px 1px var(--edge),
@@ -611,22 +611,6 @@ body.plain.start :is(header, aside, #row, #favbar) {
   position: relative;
   flex: 1;
   min-height: 0;
-}
-webview {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  visibility: hidden;
-}
-webview.capturing:not(.visible) {
-  visibility: visible;
-  pointer-events: none;
-  opacity: 0;
-}
-webview.visible {
-  visibility: visible;
-  background: white;
 }
 #home,
 #error,
@@ -1237,4 +1221,44 @@ label {
 .item.setting:hover:not(:disabled) {
   background: var(--hover);
   color: inherit;
+}
+
+/* Transparent stage lets native Chromium content remain live under menus. */
+body:not(.start),
+body:not(.start) #layout {
+  background: transparent;
+}
+body:not(.start) #layout aside,
+body:not(.start) main > .edgeLayer,
+body.plain:not(.start) #layout header {
+  background-color: var(--bg);
+}
+body:not(.start) main {
+  background: transparent;
+}
+#popover .setting:active:not(:disabled),
+#popover.settingsPane button:active:not(:disabled) {
+  scale: 1;
+  opacity: 1;
+}
+#popover.settingsPane .prefRow.setting:hover:not(:disabled) {
+  color: inherit;
+}
+
+/* Passive feedback stays in the chrome without intercepting site input. */
+body:not(.start) #toast {
+  top: 7px;
+  bottom: auto;
+  max-width: min(60vw, 600px);
+}
+body:not(.start)[data-layout="vertical"] #status {
+  max-width: var(--rail);
+}
+body:not(.start):not([data-layout="vertical"]) #status,
+body:not(.start)[data-size="compact"] #status {
+  top: 0;
+  bottom: auto;
+  max-width: 70vw;
+  padding: 2px 8px;
+  font-size: 11px;
 }

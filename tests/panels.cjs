@@ -31,7 +31,12 @@ let app,
   passed = 0;
 const errors = [];
 const ui = (fn, a) => page.evaluate(fn, a);
-const js = (code) => ui((s) => active.view.executeJavaScript(s), code);
+const js = async (script, target = page) =>
+  app.evaluate(
+    ({ webContents }, { id, script }) =>
+      webContents.fromId(id).executeJavaScript(script, true),
+    { id: await target.evaluate(() => active.view.id), script },
+  );
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const check = (msg) => console.log("PASS", ++passed, msg);
 const click = (selector) =>
@@ -166,8 +171,8 @@ async function run() {
   page.setDefaultTimeout(5800);
   page.on("pageerror", (e) => errors.push(e.message));
   await page.waitForSelector("#list .chosen");
-  await app.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows()[0].setBounds({
+  await app.evaluate(({ BaseWindow }) =>
+    BaseWindow.getAllWindows()[0].setBounds({
       x: 10,
       y: 15,
       width: 1040,
@@ -179,7 +184,7 @@ async function run() {
     await app.evaluate(({ app }) => {
       global.stripCaptures = 0;
       app.on("web-contents-created", (_, wc) => {
-        if (wc.getType() !== "webview") return;
+        if (wc.getOwnerBrowserWindow()?.webContents === wc) return;
         const capture = wc.capturePage.bind(wc);
         wc.capturePage = (r, ...opts) => {
           if (r?.width === 112 || r?.height === 54) global.stripCaptures++;

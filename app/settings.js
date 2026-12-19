@@ -91,6 +91,16 @@ const preferences = (() => {
         return (
           groupBox(
             "При запуске",
+            ...(env.windows
+              ? [
+                  link(
+                    "defaultBrowser",
+                    "Globe",
+                    "Браузер по умолчанию",
+                    "Настроить в Windows",
+                  ),
+                ]
+              : []),
             sw(
               "restore",
               "Восстанавливать вкладки и рабочие пространства",
@@ -149,12 +159,21 @@ const preferences = (() => {
                   sw(
                     "previews",
                     "Миниатюры страниц",
-                    "Снимки обновляются при уходе со страницы и хранятся только в памяти до закрытия вкладки.",
+                    "Карточки обновляются при переключении вкладок.",
                   ),
                 ]
               : prefs.layout === "separate"
                 ? [sw("always", "Всегда показывать ряд вкладок")]
                 : []),
+            ...(!env.private
+              ? [
+                  sw(
+                    "savePreviews",
+                    "Сохранять снимки между запусками",
+                    "До 80 миниатюр на профиль при включённом восстановлении вкладок. Снимки могут содержать личные данные. При выключении копии с диска удаляются.",
+                  ),
+                ]
+              : []),
             sw("hoverCards", "Подсказки при наведении на вкладки"),
           ) +
           groupBox(
@@ -212,6 +231,14 @@ const preferences = (() => {
         );
       case "home":
         return (
+          groupBox(
+            "Новая вкладка",
+            sw(
+              "startPage",
+              "Показывать начальную страницу",
+              "Если выключить, Ctrl+T откроет поиск поверх текущей вкладки. Для поиска в любой момент нажмите Ctrl+K.",
+            ),
+          ) +
           (env.private
             ? ""
             : groupBox(
@@ -372,6 +399,7 @@ const preferences = (() => {
           groupBox(
             "Сочетания клавиш",
             ...[
+              ["Быстрый поиск", "Ctrl+K"],
               ["Рабочие пространства", "Ctrl+Shift+E"],
               ["Сменить пространство", "Ctrl+Alt+← / →"],
               ["Закладки", "Ctrl+B"],
@@ -462,19 +490,18 @@ const preferences = (() => {
     $("layout").inert = false;
   }
   function handle(a, k) {
-    if (a === "prefCategory") {
+    if (a === "defaultBrowser") {
+      call("defaultBrowser")
+        .then(() =>
+          toast("В параметрах Windows выберите Lume для HTTP и HTTPS"),
+        )
+        .catch(() => toast("Откройте «Приложения по умолчанию» в Windows"));
+    } else if (a === "prefCategory") {
       section = k;
       query = "";
       $("prefSearch").value = "";
       refresh(true);
-      motion(
-        $("settingsBody"),
-        [
-          { opacity: 0.5, translate: "0 5px" },
-          { opacity: 1, translate: "0" },
-        ],
-        175,
-      );
+      motion($("settingsBody"), [{ opacity: 0.58 }, { opacity: 1 }], 175);
     } else if (a === "clearCache")
       call("clearCache")
         .then(() => toast("Кэш очищен"))

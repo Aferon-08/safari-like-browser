@@ -9,7 +9,7 @@ let enabled = false,
 function signal() {
   if (!enabled || document.hidden) return;
   last = performance.now();
-  ipcRenderer.sendToHost("edges-dirty");
+  ipcRenderer.send("edges-dirty");
 }
 function dirty() {
   if (!enabled || frame || document.hidden) return;

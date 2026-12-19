@@ -211,6 +211,9 @@ const spaces = (() => {
       if (!name || name === group) return true;
       for (const t of [...tabs, ...closed])
         if (t.group === group) t.group = name;
+      const home = tabs.find((t) => t.group === name && !t.url && t !== active);
+      if (home && tabs.some((t) => t !== home && !t.url && t.group === name))
+        tabs = tabs.filter((t) => t !== home);
       data.delete(group);
       groups = groups.filter((n) => n !== group);
       select(active);
@@ -229,6 +232,11 @@ const spaces = (() => {
       activate(groups[k]);
     } else if (a === "move") {
       if (!selected || !groups[k] || groups[k] === group) return true;
+      if (!selected.url && tabs.some((t) => !t.url && t.group === groups[k])) {
+        dismiss();
+        toast("В этом пространстве уже есть начальная страница");
+        return true;
+      }
       selected.group = groups[k];
       if (selected === active) activate(group);
       else {

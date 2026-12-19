@@ -489,24 +489,6 @@ const side = (() => {
     },
     { passive: false },
   );
-  const rail = document.querySelector("aside");
-  rail.addEventListener(
-    "pointermove",
-    (e) => {
-      if (
-        !prefs.glass ||
-        reduced.matches ||
-        body.classList.contains("resizing")
-      )
-        return;
-      rail.style.setProperty("--sx", e.clientX + "px");
-      rail.style.setProperty("--sy", e.clientY + "px");
-    },
-    { passive: true },
-  );
-  rail.addEventListener("pointerleave", () =>
-    rail.style.removeProperty("--sx"),
-  );
   function selectTab() {
     if (books) {
       books = false;

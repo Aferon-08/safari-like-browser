@@ -1,18 +1,19 @@
 const {
   app,
-  BrowserWindow,
+  BaseWindow,
+  WebContentsView,
   Menu,
   session,
   clipboard,
   dialog,
   ipcMain,
   shell,
-  webContents,
 } = require("electron");
 const path = require("node:path"),
   fs = require("node:fs"),
   { randomUUID } = require("node:crypto");
 const root = app.getPath("userData");
+const pictures = require("./previews.cjs")(root);
 const file = path.join(root, "browser.json");
 let data = { profiles: [{ id: "home", name: "Личный" }], home: {} },
   timer;
@@ -44,11 +45,12 @@ function send(w, ...args) {
     w.webContents.send("event", ...args);
 }
 function owner(wc) {
-  return wc && BrowserWindow.fromWebContents(wc.hostWebContents || wc);
+  return wc && !wc.isDestroyed() && wc.getOwnerBrowserWindow();
 }
 function update(ctx, key, value) {
   if (key === "prefs" && !value.restore) delete ctx.state.session;
   ctx.state[key] = value;
+  if (key === "session" || key === "prefs") pictures.prune(ctx);
   if (!ctx.private) save();
   for (const [w, c] of windows)
     if (c !== ctx && c.state === ctx.state && key !== "session")
@@ -81,6 +83,7 @@ function keyboard(w, wc) {
               W: "close",
               N: "window",
               L: "address",
+              K: "quickSearch",
               Tab: "next",
               R: "reload",
               F: "find",
@@ -246,19 +249,11 @@ function configure(ses, state) {
 }
 function setupGuest(w, guest) {
   keyboard(w, guest);
-  guest.setWindowOpenHandler(({ url, disposition }) => {
-    if (
-      allowedPage(url) &&
-      windows.get(w)?.state.prefs?.popupPolicy !== "block"
-    )
-      send(w, "open", url, disposition === "background-tab");
-    return { action: "deny" };
-  });
   guest.on("will-navigate", (e, url) => {
-    if (!allowedPage(url)) e.preventDefault();
+    if (!allowedPage(url) && url !== "about:blank") e.preventDefault();
   });
   guest.on("will-redirect", (e, url) => {
-    if (!allowedPage(url)) e.preventDefault();
+    if (!allowedPage(url) && url !== "about:blank") e.preventDefault();
   });
   guest.on("enter-html-full-screen", () => send(w, "video", true));
   guest.on("leave-html-full-screen", () => send(w, "video", false));
@@ -348,7 +343,7 @@ function create(id = data.last || "home", priv = false, initial = "") {
   configure(ses, state);
   const primary =
     !priv && ![...windows.values()].some((v) => !v.private && v.id === id);
-  const w = new BrowserWindow({
+  const w = new BaseWindow({
     width: 1340,
     height: 870,
     minWidth: 760,
@@ -358,16 +353,32 @@ function create(id = data.last || "home", priv = false, initial = "") {
     backgroundColor: "#192b39",
     icon: path.join(__dirname, "assets/logo.png"),
     title: "Lume",
+  });
+  const ui = new WebContentsView({
     webPreferences: {
       sandbox: true,
       nodeIntegration: false,
       contextIsolation: true,
-      webviewTag: true,
+
       preload: path.join(__dirname, "preload.cjs"),
       spellcheck: false,
     },
   });
   const ctx = { id, private: priv, state, partition, primary, initial, ses };
+  ui.setBackgroundColor("#00000000");
+  w.contentView.addChildView(ui);
+  const resize = () => {
+    const [width, height] = w.getContentSize();
+    ui.setBounds({ x: 0, y: 0, width, height });
+  };
+  resize();
+  w.on("resize", resize);
+  w.webContents = ui.webContents;
+  ctx.pages = require("./pages.cjs")(w, ui, ctx, {
+    send,
+    setupGuest,
+    allowedPage,
+  });
   windows.set(w, ctx);
   if (!priv) {
     data.last = id;
@@ -381,24 +392,6 @@ function create(id = data.last || "home", priv = false, initial = "") {
   });
 
   wc.setWindowOpenHandler(() => ({ action: "deny" }));
-  wc.on("will-attach-webview", (e, p, params) => {
-    if (params.partition !== partition || !allowedPage(params.src)) {
-      e.preventDefault();
-      return;
-    }
-    p.preload = path.join(__dirname, "edge-watch.cjs");
-    Object.assign(p, {
-      sandbox: true,
-      contextIsolation: true,
-      nodeIntegration: false,
-      nodeIntegrationInSubFrames: false,
-      nodeIntegrationInWorker: false,
-      webviewTag: false,
-      webSecurity: true,
-      allowRunningInsecureContent: false,
-    });
-  });
-  wc.on("did-attach-webview", (_, g) => setupGuest(w, g));
   wc.on("context-menu", (_, p) => {
     if (!p.isEditable) return;
     Menu.buildFromTemplate([
@@ -409,8 +402,24 @@ function create(id = data.last || "home", priv = false, initial = "") {
     ]).popup({ window: w });
   });
   keyboard(w, wc);
+  w.on("close", (e) => {
+    if (ctx.finished || !ctx.primary || wc.isDestroyed() || wc.isCrashed())
+      return;
+    e.preventDefault();
+    if (ctx.closeTimer) return;
+    ctx.finish = () => {
+      if (ctx.finished) return;
+      ctx.finished = true;
+      clearTimeout(ctx.closeTimer);
+      if (!w.isDestroyed()) w.close();
+    };
+    ctx.closeTimer = setTimeout(ctx.finish, 1200);
+    send(w, "closing");
+  });
   w.on("closed", () => {
     windows.delete(w);
+    ctx.pages.dispose();
+    if (!wc.isDestroyed()) wc.close();
     for (const [key, rec] of transfers)
       if (rec.w === w) {
         rec.item?.cancel();
@@ -427,11 +436,23 @@ function create(id = data.last || "home", priv = false, initial = "") {
       if (other) other.primary = true;
     }
   });
-  w.once("ready-to-show", () => w.show());
+  wc.on("destroyed", () => {
+    if (!w.isDestroyed()) w.close();
+  });
+  wc.on("page-title-updated", (_, title) => {
+    if (!w.isDestroyed()) w.setTitle(title);
+  });
+  w.on("focus", () => {
+    if (
+      !wc.isDestroyed() &&
+      !w.contentView.children.some((x) => x.webContents.isFocused())
+    )
+      wc.focus();
+  });
   wc.once("did-finish-load", () => {
     if (!w.isVisible()) w.show();
   });
-  w.loadFile(path.join(__dirname, "index.html"));
+  wc.loadFile(path.join(__dirname, "index.html"));
 }
 const lib = (name) =>
   fs.readFileSync(path.join(__dirname, "vendor", name), "utf8");
@@ -451,7 +472,7 @@ function scheduleRepaint(w) {
   }
 }
 ipcMain.handle("lume", async (e, action, ...args) => {
-  const w = BrowserWindow.fromWebContents(e.sender),
+  const w = owner(e.sender),
     ctx = windows.get(w);
   if (
     !ctx ||
@@ -460,14 +481,11 @@ ipcMain.handle("lume", async (e, action, ...args) => {
   )
     throw Error("Untrusted sender");
   const [a, b] = args;
-  const guest = () => {
-    const g = webContents.fromId(a);
-    if (!g || g.hostWebContents !== e.sender) throw Error("Invalid page");
-    return g;
-  };
+  const guest = () => ctx.pages.get(a);
   switch (action) {
     case "icon": {
       const g = guest();
+      if (!g) return;
       if (
         !allowedPage(b) ||
         !http(g.getURL()) ||
@@ -498,6 +516,31 @@ ipcMain.handle("lume", async (e, action, ...args) => {
         "data:" + mime + ";base64," + Buffer.concat(chunks).toString("base64")
       );
     }
+    case "finishClose":
+      setImmediate(() => ctx.finish?.());
+      return;
+    case "storePreview":
+      return pictures.put(ctx, a, b, args[2]);
+    case "defaultBrowser":
+      if (process.platform !== "win32") return false;
+      await shell.openExternal(
+        "ms-settings:defaultapps?registeredAppUser=Lume",
+      );
+      return true;
+    case "ready":
+      ctx.ready = true;
+      for (const url of ctx.pending || []) send(w, "external", url);
+      ctx.pending = [];
+      return;
+    case "focusUI":
+      w.webContents.focus();
+      return;
+    case "createPage":
+      return ctx.pages.create();
+    case "pageCommand":
+      return ctx.pages.command(a, ...b);
+    case "layout":
+      return ctx.pages.layout(a, b, args[2]);
     case "init":
       return {
         id: ctx.id,
@@ -505,6 +548,8 @@ ipcMain.handle("lume", async (e, action, ...args) => {
         partition: ctx.partition,
         private: ctx.private,
         initial: ctx.initial,
+        windows: process.platform === "win32",
+        cached: await pictures.restore(ctx),
         state: {
           ...ctx.state,
           spaces: ctx.primary ? ctx.state.spaces : null,
@@ -555,6 +600,9 @@ ipcMain.handle("lume", async (e, action, ...args) => {
       clipboard.writeText(String(a));
       break;
     case "clear":
+      pictures.clear(ctx);
+      for (const [host, peer] of windows)
+        if (peer.state === ctx.state) send(host, "clearPreviews");
       ctx.state.grants = {};
       if (!ctx.private) save();
       await ctx.ses.clearStorageData();
@@ -614,7 +662,7 @@ ipcMain.handle("lume", async (e, action, ...args) => {
       );
     }
     case "reader":
-      return guest().executeJavaScriptInIsolatedWorld(442, [
+      return guest()?.executeJavaScriptInIsolatedWorld(442, [
         {
           code:
             "(()=>{" +
@@ -623,7 +671,7 @@ ipcMain.handle("lume", async (e, action, ...args) => {
         },
       ]);
     case "dark":
-      return guest().executeJavaScriptInIsolatedWorld(443, [
+      return guest()?.executeJavaScriptInIsolatedWorld(443, [
         {
           code: b
             ? "if(!globalThis.DarkReader){" +
@@ -634,6 +682,7 @@ ipcMain.handle("lume", async (e, action, ...args) => {
       ]);
     case "edges": {
       const g = guest();
+      if (!g) return;
       if (!w.isVisible() || w.isMinimized() || !allowedPage(g.getURL())) return;
       const [width, height, vertical] = b;
       if (
@@ -665,7 +714,7 @@ ipcMain.handle("lume", async (e, action, ...args) => {
     }
     case "preview": {
       const pic = await guest()
-        .capturePage(undefined, { stayHidden: true })
+        ?.capturePage(undefined, { stayHidden: true })
         .catch(() => null);
       if (pic && !pic.isEmpty()) {
         scheduleRepaint(w);
@@ -678,14 +727,38 @@ ipcMain.handle("lume", async (e, action, ...args) => {
     }
   }
 });
-if (!app.requestSingleInstanceLock()) app.quit();
+// Accept only an explicit shell activation, never arbitrary command-line switches.
+function launchURL(args) {
+  const index = args.indexOf("--open-url");
+  const arg =
+    index === -1
+      ? null
+      : args[args[index + 1] === "--" ? index + 2 : index + 1];
+  return allowedPage(arg) ? new URL(arg).href : "";
+}
+// Chromium may rearrange switches in the second-instance argument list.
+// Send the already parsed HTTP(S) link separately and validate it again.
+const activation = launchURL(process.argv);
+if (!app.requestSingleInstanceLock({ url: activation })) app.quit();
 else {
-  app.on("second-instance", () => {
-    const w = BrowserWindow.getAllWindows()[0];
-    if (w) {
-      w.restore();
-      w.show();
-      w.focus();
+  app.on("second-instance", (_, args, _cwd, extra) => {
+    const url = allowedPage(extra?.url)
+      ? new URL(extra.url).href
+      : launchURL(args);
+    const w =
+      [...windows].find(([, c]) => c.primary && c.id === data.last)?.[0] ||
+      [...windows].find(([, c]) => !c.private)?.[0];
+    if (!w) {
+      if (app.isReady()) create(data.last || "home", false, url);
+      return;
+    }
+    if (w.isMinimized()) w.restore();
+    w.show();
+    w.focus();
+    if (url) {
+      const ctx = windows.get(w);
+      if (ctx.ready) send(w, "external", url);
+      else (ctx.pending ??= []).push(url);
     }
   });
   app.whenReady().then(() => {
@@ -701,7 +774,7 @@ else {
       const state = data[profile.id];
       if (state.prefs?.restore === false) delete state.session;
     }
-    create();
+    create(data.last || "home", false, activation);
     app.on("will-quit", persist);
   });
   app.on("window-all-closed", () => app.quit());

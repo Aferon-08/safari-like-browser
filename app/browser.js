@@ -34,7 +34,7 @@ const glass = (content) => '<div class="glass group">' + content + "</div>";
 const http = (url) => typeof url === "string" && /^https?:\/\//i.test(url);
 const host = (url) => {
   try {
-    return new URL(url).hostname.replace(/^www\./, "");
+    return new URL(url).hostname.replace(/^www\./, "") || url;
   } catch {
     return "";
   }
@@ -178,14 +178,16 @@ function save(key) {
 }
 function snapshot() {
   if (!prefs?.restore || env.private) return;
-  const items = tabs.map(({ title, url, id, pinned, group, muted }) => ({
-    title,
-    url,
-    id,
-    pinned,
-    group,
-    muted,
-  }));
+  const items = tabs
+    .filter((t) => !t.url || http(t.url))
+    .map(({ title, url, id, pinned, group, muted }) => ({
+      title,
+      url,
+      id,
+      pinned,
+      group,
+      muted,
+    }));
   call("save", "session", {
     items,
     active: active?.id,
@@ -229,6 +231,8 @@ function getPrefs(p) {
     theme: "system",
     layout: "vertical",
     previews: true,
+    savePreviews: true,
+    startPage: true,
     hoverCards: true,
     pageZoom: 100,
     readerSize: 21,
@@ -302,11 +306,17 @@ function theme() {
   body.style.setProperty("--wall", $("backdrop").style.backgroundImage);
   edges.refresh();
 }
-function apply() {
+function apply(switchKey) {
   save("prefs");
   remember();
   render();
-  if (type === "settings") preferences.refresh();
+  if (type === "settings") {
+    if (switchKey) {
+      for (const button of pop.querySelectorAll(".prefRow.setting"))
+        if (button.dataset.do === "toggle:" + switchKey)
+          button.setAttribute("aria-checked", String(prefs[switchKey]));
+    } else preferences.refresh();
+  }
   if (type === "custom" || type === "page") {
     const top = pop.scrollTop;
     panel(type, anchor);
@@ -314,6 +324,13 @@ function apply() {
   }
 }
 function addTab(url = "", inBackground = false, props = {}) {
+  if (!url) {
+    const home = tabs.find((t) => !t.url && t.group === (props.group || group));
+    if (home) {
+      if (!inBackground) select(home);
+      return home;
+    }
+  }
   const t = {
     id: ++seq,
     title: url ? host(url) : "Начальная страница",
@@ -333,7 +350,7 @@ function addTab(url = "", inBackground = false, props = {}) {
   }
   return t;
 }
-// Only one small JPEG per live tab, never part of the session on disk.
+// The image is stored separately from the session and is keyed to the exact URL.
 async function rememberPreview(t) {
   if (!prefs.previews || !t?.ready || t.error || t.departing || !t.view) return;
   const view = t.view,
@@ -353,39 +370,24 @@ async function rememberPreview(t) {
       t.preview = pic;
       side.invalidate();
       side.refreshPreview(t);
+      if (!env.private && prefs.restore && prefs.savePreviews)
+        await call("storePreview", t.id, t.url, pic);
     }
   } catch {
     /* The view may have closed during capture. */
   }
 }
-function updatePreviews() {
+function updatePreviews(recapture = true) {
   for (const t of tabs) {
     t.preview = null;
     t.capture = null;
   }
   side.invalidate();
-  if (prefs.previews) rememberPreview(active);
+  if (recapture && prefs.previews) rememberPreview(active);
   else $("hover").hidden = true;
 }
 function applyZoom() {
   for (const t of tabs) if (t.ready) t.view.setZoomFactor(prefs.pageZoom / 100);
-}
-// Hiding a guest destroys its compositor surface on some DPI settings.
-// Keep it available briefly while the last frame is copied, without
-// delaying the switch or allowing clicks on the outgoing page.
-function captureOnExit(t) {
-  const view = t.view;
-  if (!prefs.previews || !t.ready || t.error || t.departing) return;
-  const done = () => {
-    if (view.pendingExit !== done) return;
-    clearTimeout(timer);
-    view.classList.remove("capturing");
-    delete view.pendingExit;
-  };
-  const timer = setTimeout(done, 400);
-  view.pendingExit = done;
-  view.classList.add("capturing");
-  rememberPreview(t).finally(done);
 }
 function select(t) {
   if (!t) return;
@@ -396,20 +398,17 @@ function select(t) {
   $("overview").hidden = true;
   address.blur();
   if (active?.view && active !== t) {
-    captureOnExit(active);
+    rememberPreview(active);
     active.visited = Date.now();
-    active.view.classList.remove("visible");
   }
   group = t.group;
   active = t;
   spaces.track(t);
   t.visited = Date.now();
   if (t.url && !t.view) mount(t);
-  if (t.view) {
-    t.view.classList.add("visible");
-    if (t.ready) t.view.focus();
-  }
   render();
+  if (t.ready) t.view.focus();
+  if (!prefs.startPage && !t.url) quickSearch();
   remember();
 }
 function release(t) {
@@ -426,7 +425,7 @@ function closeTab(t, record = true) {
   if (!t) return;
   const arr = current(),
     idx = arr.indexOf(t);
-  if (record && t.url)
+  if (record && http(t.url))
     closed = [
       {
         url: t.url,
@@ -446,7 +445,14 @@ function closeTab(t, record = true) {
         : prefs.closeFocus === "recent"
           ? arr.filter((x) => x !== t).sort((a, b) => b.visited - a.visited)[0]
           : arr[idx + 1];
-    select(neighbor || arr[idx + 1] || arr[idx - 1] || addTab("", true));
+    select(
+      ((!record || prefs.closeFocus === "next") &&
+        arr.find((x) => x.id === t.returnTo && x !== t)) ||
+        neighbor ||
+        arr[idx + 1] ||
+        arr[idx - 1] ||
+        addTab("", true),
+    );
   } else {
     renderTabs();
     remember();
@@ -526,27 +532,18 @@ function adaptive(t) {
     );
 }
 function mount(t) {
-  const v = document.createElement("webview");
+  const adopted = t.adopted;
+  delete t.adopted;
+  const v = new sites.Page(t, adopted);
   t.view = v;
   t.loading = true;
   t.ready = false;
   t.adapted = false;
   t.error = null;
-  v.setAttribute("partition", env.partition);
-  v.setAttribute("allowpopups", "");
-  v.setAttribute(
-    "webpreferences",
-    "contextIsolation=yes,sandbox=yes,nodeIntegration=no",
-  );
-  v.className = t === active ? "visible" : "";
-  v.src = t.url;
   const on = (name, fn) =>
     v.addEventListener(name, (e) => {
       if (t.view === v) fn(e);
     });
-  on("ipc-message", (e) => {
-    if (t === active && e.channel === "edges-dirty") edges.request();
-  });
   on("did-start-loading", () => {
     t.loading = true;
     renderTabs();
@@ -554,11 +551,13 @@ function mount(t) {
   });
   on("did-start-navigation", (e) => {
     if (e.isMainFrame && !e.isInPlace) {
+      clearTimeout(t.previewTimer);
       t.error = null;
       t.adapted = false;
       t.departing = true;
       if (t === active) edges.stop();
-      t.preview = null;
+      if (!t.restoring || e.url !== t.url) t.preview = null;
+      t.restoring = false;
       t.capture = null;
       t.icon = null;
       if (t === active) {
@@ -569,7 +568,11 @@ function mount(t) {
     }
   });
   function locationChanged(e) {
-    if (http(e.url)) {
+    if (http(e.url) || e.url === "about:blank") {
+      if (t.url !== e.url) {
+        t.preview = null;
+        t.capture = null;
+      }
       t.url = e.url;
       t.title = v.getTitle() || host(t.url);
       if (t === active) stateControls();
@@ -668,12 +671,7 @@ function mount(t) {
       $("status").hidden = !e.url;
     }
   });
-  on("focus", () => {
-    dismiss();
-    $("hover").hidden = true;
-  });
-  on("close", () => closeTab(t));
-  stage.appendChild(v);
+  if (!adopted) v.start();
 }
 function renderTabs() {
   if (!active) return;
@@ -843,8 +841,8 @@ function start() {
   $("favbar").innerHTML = prefs.bar
     ? fav.map((x, i) => favMarkup(x, i, true)).join("")
     : "";
-  $("home").hidden = !!active.url;
-  if (active.url) {
+  $("home").hidden = !!active.url || !prefs.startPage;
+  if (active.url || !prefs.startPage) {
     $("home").replaceChildren();
     return;
   }
@@ -944,7 +942,7 @@ function render() {
   theme();
   fitWindow();
   $("status").hidden = true;
-  for (const t of tabs) t.view?.classList.toggle("visible", t === active);
+
   if (prefs.layout !== "compact")
     for (const el of $("center").querySelectorAll(".tab")) el.remove();
   controls();
@@ -959,9 +957,23 @@ function render() {
   if (prefs.layout === "compact")
     $("field").scrollIntoView({ block: "nearest", inline: "nearest" });
   observeGlass();
+  sites.layout();
 }
 function dismiss() {
-  if (type === "settings") preferences.leave();
+  if (type === "settings") {
+    preferences.leave();
+    if (!prefs.startPage && !active.url)
+      queueMicrotask(() => {
+        if (
+          !active.url &&
+          pop.hidden &&
+          $("overview").hidden &&
+          document.activeElement !== address
+        )
+          quickSearch();
+      });
+  }
+  if (type === "quick") choices = [];
   if (
     type !== "settings" &&
     !pop.hidden &&
@@ -999,7 +1011,7 @@ function dismiss() {
   clearTimeout(hoverTimer);
 }
 function position() {
-  if (pop.hidden || type === "settings") return;
+  if (pop.hidden || type === "settings" || type === "quick") return;
   const r = anchor?.isConnected
     ? anchor.getBoundingClientRect()
     : anchor?.x != null
@@ -1212,11 +1224,20 @@ function panel(key, el) {
         ) +
         item("later", "Glasses", "Прочитать позже") +
         item("mute", "Volume2", t.muted ? "Включить звук" : "Выключить звук") +
-        item("home", "House", "Начальная страница");
+        (prefs.startPage
+          ? item("home", "House", "Начальная страница")
+          : item("quickSearch", "Search", "Быстрый поиск", "Ctrl+K"));
       break;
     case "share":
       html =
         item("copy", "Link", "Скопировать адрес", "", off) +
+        item(
+          "cleanLink",
+          "Eraser",
+          "Копировать без рекламных меток",
+          "",
+          !http(t.url),
+        ) +
         item(
           "bookmark",
           "Bookmark",
@@ -1341,7 +1362,7 @@ function panel(key, el) {
       html =
         head("Очистить данные?") +
         empty(
-          "Удалятся история, счётчики защиты, cookie, разрешения, кэш и локальные данные сайтов этого профиля. Потребуется снова войти на сайты.",
+          "Удалятся история, миниатюры, счётчики защиты, cookie, разрешения, кэш и локальные данные сайтов этого профиля. Потребуется снова войти на сайты.",
         ) +
         item("confirmClear", "Trash2", "Очистить данные") +
         item("dismiss", "X", "Отмена");
@@ -1498,9 +1519,8 @@ function showFiles() {
       .join("") || empty("Нет загрузок в этом окне");
   position();
 }
-function suggestions() {
-  const q = address.value.trim(),
-    low = q.toLowerCase(),
+function matchesFor(q) {
+  const low = q.toLowerCase(),
     hits = new Set();
   choices = [];
   function push(label, description, url, tab) {
@@ -1510,7 +1530,7 @@ function suggestions() {
   }
   if (q) {
     const url = parse(q);
-    if (!url) return dismiss();
+    if (!url) return;
     push(q, url === searchURL(q) ? prefs.engine : "Перейти", url);
   }
   for (const t of prefs.suggestTabs ? tabs : []) {
@@ -1528,6 +1548,84 @@ function suggestions() {
         push(x.title, host(x.url), x.url);
     }
   }
+}
+function quickSearch() {
+  dismiss();
+  call("focusUI");
+  $("overview").hidden = true;
+  show(
+    "quick",
+    null,
+    '<label class="quickField">' +
+      ico("Search", 19) +
+      '<input id="quick" autocomplete="off" spellcheck="false" aria-label="Поиск или адрес" placeholder="Поиск или адрес новой вкладки"></label><div id="quickList"></div><div class="quickHelp"><span>Enter · Открыть</span><span>↑ ↓ · Выбрать</span><span>Esc · Закрыть</span></div>',
+    "quickPanel",
+  );
+  const input = $("quick"),
+    box = $("quickList");
+  let index = 0;
+  function open() {
+    const entry = choices[index];
+    if (!entry) {
+      if (input.value.trim())
+        toast("Укажите адрес HTTP или HTTPS без логина и пароля");
+      return;
+    }
+    if (entry.tab) return select(entry.tab);
+    if (!active.url) navigate(entry.url);
+    else addTab(entry.url, false, { returnTo: active.id });
+  }
+  function highlight() {
+    Array.from(box.children).forEach((el, i) =>
+      el.classList.toggle("on", i === index),
+    );
+  }
+  choices = [];
+  input.oninput = () => {
+    const q = input.value.trim();
+    if (q) matchesFor(q);
+    else choices = [];
+    choices = choices.slice(0, 6);
+    box.innerHTML = choices
+      .map(
+        (c, i) =>
+          '<button class="item">' +
+          (i ? mark(c, 16) : ico("ArrowRight", 16)) +
+          "<span>" +
+          esc(c.label) +
+          "</span><small>" +
+          esc(c.description) +
+          "</small></button>",
+      )
+      .join("");
+    Array.from(box.children).forEach((el, i) => {
+      el.onclick = () => {
+        index = i;
+        open();
+      };
+    });
+    index = 0;
+    highlight();
+  };
+  input.onkeydown = (e) => {
+    if (e.isComposing) return;
+    if (e.key === "Enter") {
+      e.preventDefault();
+      open();
+    }
+    if (["ArrowUp", "ArrowDown"].includes(e.key) && choices.length) {
+      e.preventDefault();
+      index =
+        (index + (e.key === "ArrowUp" ? -1 : 1) + choices.length) %
+        choices.length;
+      highlight();
+    }
+  };
+  input.focus();
+}
+function suggestions() {
+  const q = address.value.trim();
+  matchesFor(q);
   choice = -1;
   if (!choices.length) return dismiss();
   show(
@@ -1699,7 +1797,12 @@ async function act(code, el) {
       $("overview").hidden = true;
       break;
     case "escape":
-      if (!pop.hidden) break;
+      if (!pop.hidden) {
+        dismiss();
+        sites.layout();
+        if (v) v.focus();
+        return;
+      }
       if (document.activeElement === address) {
         address.blur();
         v?.focus();
@@ -1724,12 +1827,17 @@ async function act(code, el) {
       break;
     case "address":
       dismiss();
+      call("focusUI");
       $("overview").hidden = true;
       address.focus();
       address.select();
       return;
+    case "quickSearch":
+      return quickSearch();
     case "new":
+      if (!prefs.startPage) return quickSearch();
       addTab();
+      call("focusUI");
       address.focus();
       return;
     case "close":
@@ -1757,6 +1865,7 @@ async function act(code, el) {
         if (other !== selected && !other.pinned) closeTab(other);
       break;
     case "duplicate":
+      if (!selected.url && !prefs.startPage) return quickSearch();
       addTab(selected.url);
       break;
     case "pin":
@@ -1774,9 +1883,14 @@ async function act(code, el) {
       );
       break;
     case "home":
+      if (!prefs.startPage) return quickSearch();
+      return select(current().find((x) => !x.url) || addTab("", true));
     case "back":
       if (a === "back" && v?.canGoBack()) v.goBack();
       else if (t.url) {
+        if (!prefs.startPage) return quickSearch();
+        const home = current().find((x) => !x.url);
+        if (home) return select(home);
         t.forward = t.url;
         release(t);
         Object.assign(t, {
@@ -1865,7 +1979,7 @@ async function act(code, el) {
         clearTimeout(hoverTimer);
         $("hover").hidden = true;
       }
-      apply();
+      apply(k);
       if (type === "privacy") panel("privacy", anchor);
       if (type === "tabTools") dismiss();
       return;
@@ -1907,6 +2021,17 @@ async function act(code, el) {
     case "visit":
       navigate(listFor()[k].url);
       break;
+    case "cleanLink": {
+      const clean = new URL(t.url);
+      for (const key of [...clean.searchParams.keys()])
+        if (
+          /^(utm_.*|gclid|dclid|msclkid|fbclid|yclid|mc_eid|mc_cid)$/i.test(key)
+        )
+          clean.searchParams.delete(key);
+      call("copy", clean.href);
+      toast("Ссылка скопирована без рекламных меток");
+      break;
+    }
     case "copy":
       call("copy", t.url);
       toast("Ссылка скопирована");
@@ -2016,6 +2141,7 @@ async function act(code, el) {
       toast("Разрешения сброшены");
       return;
     case "confirmClear":
+      updatePreviews(false);
       historyList = [];
       closed = [];
       stats = {};
@@ -2109,6 +2235,7 @@ async function act(code, el) {
   dismiss();
 }
 document.addEventListener("pointerdown", (e) => {
+  if (!$("find").hidden && !$("find").contains(e.target)) closeFind();
   if (
     !pop.contains(e.target) &&
     !$("field").contains(e.target) &&
@@ -2292,6 +2419,20 @@ for (const node of [$("row"), $("center")])
 window.addEventListener("beforeunload", snapshot);
 function events(a, ...args) {
   const [x, y] = args;
+  if (a === "external") return external(x);
+  if (a === "clearPreviews") {
+    for (const t of tabs) clearTimeout(t.previewTimer);
+    updatePreviews(false);
+    renderTabs();
+    return;
+  }
+  if (a === "closing") {
+    snapshot();
+    rememberPreview(active).finally(() => call("finishClose"));
+    return;
+  }
+  if (["site", "siteClosed", "adopt", "dirty"].includes(a))
+    return sites.event(a, x, y);
   if (a === "sync") {
     if (x === "bookmarks" || x === "later") side.invalidate();
     if (x === "bookmarks") bookmarks = y;
@@ -2331,6 +2472,11 @@ function events(a, ...args) {
       toast("Загрузка завершена");
   } else act(a);
 }
+function external(url) {
+  if (!http(url)) return;
+  if (!active.url) navigate(url);
+  else addTab(url);
+}
 async function boot() {
   env = await call("init");
   const s = env.state;
@@ -2348,17 +2494,31 @@ async function boot() {
         return parsed && !parsed.username && !parsed.password;
       })
     : [];
+  window.desktop.listen(events);
   spaces.restore(old, s.spaces);
   if (restored.length) {
-    tabs = restored.map((t) => ({
-      ...t,
-      group: groups.includes(t.group) ? t.group : groups[0],
-      visited: Date.now(),
-    }));
+    const homeIds = new Map();
+    for (const t of restored)
+      if (!groups.includes(t.group)) t.group = groups[0];
+    for (const t of restored)
+      if (!t.url && (!homeIds.has(t.group) || t.id === old.active))
+        homeIds.set(t.group, t.id);
+    tabs = restored
+      .filter((t) => t.url || homeIds.get(t.group) === t.id)
+      .map((t) => ({
+        ...t,
+        group: groups.includes(t.group) ? t.group : groups[0],
+        preview: env.cached[t.id] || null,
+        restoring: !!env.cached[t.id],
+        visited: Date.now(),
+      }));
     seq = Math.max(...tabs.map((t) => t.id));
     select(tabs.find((t) => t.id === old.active) || tabs[0]);
+    if (env.initial) external(env.initial);
   } else addTab(env.initial || "");
-  window.desktop.listen(events);
+  delete env.cached;
+  call("ready");
+
   matchMedia("(prefers-color-scheme: dark)").onchange = theme;
   setInterval(() => {
     if (!prefs.sleep) return;

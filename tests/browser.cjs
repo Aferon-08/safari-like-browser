@@ -9,6 +9,19 @@ const userDir = fs.mkdtempSync(out + "/data-");
 let requests = [];
 const server = http.createServer((req, res) => {
   requests.push({ path: req.url, gpc: req.headers["sec-gpc"] });
+  if (req.url === "/auth-return") {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      res.setHeader("Content-Type", "text/html");
+      res.end(
+        "<title>Confirmation</title><script>if(window.opener)opener.postMessage(" +
+          JSON.stringify(req.method + ":" + body) +
+          ",location.origin)</script>",
+      );
+    });
+    return;
+  }
   if (req.url === "/file") {
     res.setHeader(
       "Content-Disposition",
@@ -84,11 +97,11 @@ const click = async (action) =>
     .first()
     .click();
 const key = (s) =>
-  app.evaluate(({ BrowserWindow }, combo) => {
+  app.evaluate(({ BaseWindow }, combo) => {
     const parts = combo.toLowerCase().split("+"),
       keyCode = parts.pop(),
       modifiers = parts.map((x) => (x === "control" ? "ctrl" : x));
-    const wc = BrowserWindow.getFocusedWindow().webContents;
+    const wc = BaseWindow.getFocusedWindow().webContents;
     wc.sendInputEvent({ type: "keyDown", keyCode, modifiers });
     wc.sendInputEvent({ type: "keyUp", keyCode, modifiers });
   }, s);
@@ -106,8 +119,12 @@ async function clickAddress(url) {
   await page.locator("#address").fill(url);
   await page.keyboard.press("Enter");
 }
-const js = (script) =>
-  ui((s) => active.view.executeJavaScript(s, true), script);
+const js = async (script, target = page) =>
+  app.evaluate(
+    ({ webContents }, { id, script }) =>
+      webContents.fromId(id).executeJavaScript(script, true),
+    { id: await target.evaluate(() => active.view.id), script },
+  );
 async function test() {
   await launch();
   await page.waitForTimeout(300);
@@ -174,11 +191,11 @@ async function test() {
   ok("address shortcut and sidebar");
   await key("Control+t");
   await wait(() => tabs.length === 2);
+  const homeId = await ui(() => active.id);
   await click("new");
-  await wait(() => tabs.length === 3);
+  assert.deepEqual(await ui(() => [tabs.length, active.id]), [2, homeId]);
   await shot("wide");
-  await key("Control+w");
-  await wait(() => tabs.length === 2);
+  ok("only one start page in the workspace");
   await key("Control+1");
   await wait(() => active.url.endsWith("/two"));
   await click("share");
@@ -211,6 +228,88 @@ async function test() {
   await click("toggle:dark");
   await click("dismiss");
   ok("adaptive dark");
+  const openerId = await ui(() => active.view.id);
+  await js(`window.addEventListener('message',e=>{if(e.origin===location.origin)document.body.dataset.reply=e.data});
+  const form=document.createElement('form'); form.action='/auth-return'; form.method='post';form.target='identity';
+  form.innerHTML='<input name="step" value="one">'; document.body.append(form); form.submit();`);
+  await wait(() => active.url.endsWith("/auth-return") && active.ready);
+  assert(await js("!!window.opener"));
+  assert.equal(
+    await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().length),
+    1,
+  );
+  await js("window.close()");
+  await page.waitForFunction(
+    (id) => active.view?.id === id && tabs.length === 2,
+    openerId,
+  );
+  assert.equal(await js("document.body.dataset.reply"), "POST:step=one");
+  ok("native named tab retains form POST, opener, message and self-close");
+  const identity = http.createServer((req, res) => {
+    res.setHeader("Content-Type", "text/html");
+    res.end(
+      `<title>Identity</title><script>opener.postMessage("signed", ${JSON.stringify(base)});window.close()</script>`,
+    );
+  });
+  await new Promise((resolve) => identity.listen(0, "127.0.0.1", resolve));
+  try {
+    const origin = "http://127.0.0.1:" + identity.address().port;
+    await js(`window.addEventListener('message',e=>{if(e.origin===${JSON.stringify(origin)})document.body.dataset.result=e.data});
+      const login=window.open('about:blank','account');
+      setTimeout(()=>login.location=${JSON.stringify(origin)},120); true`);
+    await app.evaluate(
+      ({ webContents }, id) =>
+        webContents
+          .fromId(id)
+          .executeJavaScript(
+            "new Promise(resolve=>{const timer=setInterval(()=>{if(document.body.dataset.result){clearInterval(timer);resolve(true)}},30);setTimeout(()=>{clearInterval(timer);resolve(false)},3500)})",
+          ),
+      openerId,
+    );
+    await page.waitForFunction(
+      (id) => active.view?.id === id && tabs.length === 2,
+      openerId,
+    );
+    assert.equal(await js("document.body.dataset.result"), "signed");
+    assert.equal(
+      await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().length),
+      1,
+    );
+    ok(
+      "cross-origin sign-in via about:blank and postMessage stays inside Lume",
+    );
+  } finally {
+    identity.close();
+  }
+  await click("settings");
+  await click("prefCategory:home");
+  const toggle = page.locator('[data-do="toggle:startPage"]');
+  const buttonRect = await toggle.boundingBox();
+  await page.mouse.move(buttonRect.x + 30, buttonRect.y + 15);
+  await page.mouse.down();
+  await page.waitForTimeout(170);
+  assert.deepEqual(await toggle.boundingBox(), buttonRect);
+  await page.mouse.up();
+  await click("dismiss");
+  await key("Control+t");
+  await page.waitForSelector("#quick");
+  await page.locator("#quick").fill("test");
+  await key("Escape");
+  await wait(() => !type);
+  assert.equal(await ui(() => tabs.length), 2);
+  await key("Control+t");
+  await page.locator("#quick").fill(base + "/quick");
+  await page.keyboard.press("Enter");
+  await wait(() => active.url.endsWith("/quick") && active.ready);
+  await key("Control+w");
+  await page.waitForFunction((id) => active.view?.id === id, openerId);
+  await click("settings");
+  await click("prefCategory:home");
+  await click("toggle:startPage");
+  await click("dismiss");
+  ok(
+    "stable switch rows, quick search opens on Enter and cancels without a tab",
+  );
   await js("document.getElementById('popup').click()");
   await wait(() => active.url.endsWith("/three") && active.ready);
   ok("target blank");
@@ -267,12 +366,7 @@ async function test() {
   await priv.locator("#address").fill(base);
   await priv.keyboard.press("Enter");
   await priv.waitForFunction(() => active.ready && !active.loading);
-  assert.equal(
-    await priv.evaluate(() =>
-      active.view.executeJavaScript("localStorage.getItem('check')"),
-    ),
-    null,
-  );
+  assert.equal(await js("localStorage.getItem('check')", priv), null);
   assert.equal(await priv.evaluate(() => historyList.length), 0);
   await priv.close();
   ok("private session isolated");
@@ -323,7 +417,7 @@ async function test() {
   await key("Control+w");
   await wait(() => closed[0]?.pinned && closed[0]?.muted);
   await key("Control+Shift+t");
-  await wait(() => active.ready && active.pinned && active.view.isAudioMuted());
+  await wait(() => active.ready && active.pinned && active.muted);
   ok("undo tab close preserves pin and mute");
   await page.locator(".tab.chosen").click({ button: "right" });
   await click("duplicate");
@@ -341,16 +435,16 @@ async function test() {
   await js('fetch("https://www.google-analytics.com/trace").catch(()=>null)');
   await wait(() => stats["www.google-analytics.com"] > 0);
   ok("tracker filter");
-  await app.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getFocusedWindow().setSize(760, 530),
+  await app.evaluate(({ BaseWindow }) =>
+    BaseWindow.getFocusedWindow().setSize(760, 530),
   );
   await page.waitForTimeout(380);
   assert(
     await ui(() => $("right").getBoundingClientRect().right <= innerWidth + 1),
   );
   await shot("small");
-  await app.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getFocusedWindow().setSize(1340, 870),
+  await app.evaluate(({ BaseWindow }) =>
+    BaseWindow.getFocusedWindow().setSize(1340, 870),
   );
   await page.waitForTimeout(350);
   ok("small window");
@@ -391,15 +485,35 @@ async function test() {
   assert.equal(await ui(() => active.url), "http://127.0.0.1:1/");
   ok("retry targets the failed URL");
   await navigate(base + "/two");
+  await page.waitForTimeout(600);
+  const cacheId = await ui(() => active.id);
+  await ui(() => addTab("", false));
   await page.waitForTimeout(500);
+  assert(await ui((id) => !!tabs.find((t) => t.id === id).preview, cacheId));
   await app.close();
   await launch();
+  assert(
+    await ui(
+      (id) =>
+        tabs.some(
+          (t) =>
+            t.id === id &&
+            !t.view &&
+            t.preview?.startsWith("data:image/jpeg;base64,"),
+        ),
+      cacheId,
+    ),
+  );
+  await ui((id) => select(tabs.find((t) => t.id === id)), cacheId);
   await wait(() => active.ready && !active.loading);
   assert.equal(await ui(() => active.url), base + "/two");
+  ok("cold restore shows an inactive tab preview before the page loads");
   assert.equal(await ui(() => later.length), 1);
   ok("restart and persistence");
   await click("settings");
   await click("toggle:restore");
+  assert.equal(fs.readdirSync(userDir + "/Previews").length, 0);
+  ok("disabling session restore erases preview files");
   await click("dismiss");
   await navigate(base + "/no-restore");
   await wait(() => active.url.endsWith("/no-restore"));
@@ -418,10 +532,18 @@ async function test() {
   await launch();
   assert(await ui(() => tabs.length === 1 && !active.url && !prefs.restore));
   ok("disabled restore removes stored tabs and opens a clean start page");
-  await ui(() => {
-    for (let i = 0; i < 35; i++) addTab("", true);
+  await ui((base) => {
+    for (let i = 0; i < 35; i++)
+      tabs.push({
+        id: ++seq,
+        title: "Example",
+        group,
+        url: base + "/" + i,
+        pinned: false,
+        muted: false,
+      });
     select(tabs.at(-1));
-  });
+  }, base);
   await wait(() => $("list").scrollTop > 0);
   await key("Control+1");
   await wait(() => active === tabs[0]);
@@ -452,7 +574,7 @@ async function test() {
   const items = Array.from({ length: 6 }, (_, i) => ({
     id: i + 1,
     title: "Проверка " + i,
-    url: i === 2 ? base + "/two" : "",
+    url: i === 2 ? base + "/two" : i === 5 ? "" : base + "/item" + i,
     group: names[+(i === 5)],
     pinned: i === 0,
     muted: false,
@@ -597,6 +719,36 @@ async function test() {
   ok(
     "settings and workspace persistence, restore and merge without losing tabs",
   );
+  const external = async (url) => {
+    const run = require("node:util").promisify(
+      require("node:child_process").execFile,
+    );
+    await run(
+      require("electron"),
+      [
+        "--user-data-dir=" + userDir,
+        process.argv[2] || ".",
+        "--open-url",
+        "--",
+        url,
+      ],
+      { timeout: 12000 },
+    );
+  };
+  const original = await app.evaluate(({ BaseWindow }) =>
+    BaseWindow.getAllWindows().map((w) => w.id),
+  );
+  await external(base + "/external?q=1&b=2");
+  await wait(() => active.ready && active.url.endsWith("/external?q=1&b=2"));
+  await external("file:///tmp/local");
+  assert.equal(await ui(() => tabs.length), 7);
+  assert.deepEqual(
+    await app.evaluate(({ BaseWindow }) =>
+      BaseWindow.getAllWindows().map((w) => w.id),
+    ),
+    original,
+  );
+  ok("external HTTP link reuses the existing window, local file ignored");
   assert.deepEqual(errors, []);
   console.log("All checks passed", passed);
 }

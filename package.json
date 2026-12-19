@@ -1,7 +1,7 @@
 {
   "name": "lume-browser",
   "productName": "Lume",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Lume — настольный браузер с вертикальными вкладками",
   "private": true,
   "main": "app/main.cjs",
