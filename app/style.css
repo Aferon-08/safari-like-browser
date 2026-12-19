@@ -121,8 +121,7 @@ img {
   font-size: calc(var(--size) * 0.68);
   flex-shrink: 0;
 }
-#backdrop,
-#tint {
+#backdrop {
   position: absolute;
   inset: 0;
   background-size: cover;
@@ -144,17 +143,6 @@ img {
     #0b1e3026 78%,
     #1724351f
   );
-}
-body:not(.start) #tint {
-  inset: -10px -10px auto;
-  height: 170px;
-  display: block;
-  filter: blur(14px);
-  opacity: 0.29;
-  background-size: 100% 100%;
-}
-.dark #tint {
-  opacity: 0.16 !important;
 }
 #layout {
   position: absolute;

@@ -172,6 +172,7 @@ function toast(msg) {
   notification = setTimeout(() => ($("toast").hidden = true), 2150);
 }
 function save(key) {
+  if (key === "bookmarks" || key === "later") side.invalidate();
   const value = { bookmarks, later, history: historyList, stats, prefs }[key];
   call("save", key, value);
 }
@@ -195,7 +196,7 @@ function getPrefs(p) {
   return {
     theme: "system",
     layout: "vertical",
-    width: 84,
+    width: 236,
     wall: "coast",
     engine: "Google",
     block: true,
@@ -233,10 +234,7 @@ function theme() {
       : 'url("' +
         (wall === "custom" ? prefs.photo : "assets/" + wall + ".jpg") +
         '")';
-  $("tint").style.backgroundImage =
-    prefs.glass && prefs.tint && active?.tint
-      ? 'url("' + active.tint + '")'
-      : "none";
+  edges.refresh();
 }
 function apply() {
   save("prefs");
@@ -274,7 +272,10 @@ async function rememberPreview(t) {
   t.previewing = true;
   try {
     const pic = await call("preview", t.view.getWebContentsId());
-    if (pic && t.url === url) t.preview = pic;
+    if (pic && t.url === url) {
+      t.preview = pic;
+      side.invalidate();
+    }
   } catch {
   } finally {
     t.previewing = false;
@@ -282,6 +283,7 @@ async function rememberPreview(t) {
 }
 function select(t) {
   if (!t) return;
+  side.selectTab();
   dismiss();
   closeFind();
   $("reader").hidden = true;
@@ -297,15 +299,13 @@ function select(t) {
   if (t.url && !t.view) mount(t);
   if (t.view) {
     t.view.classList.add("visible");
-    if (t.ready) {
-      t.view.focus();
-      setTimeout(() => tint(t), 150);
-    }
+    if (t.ready) t.view.focus();
   }
   render();
   remember();
 }
 function release(t) {
+  if (t === active) edges.stop();
   clearTimeout(t.previewTimer);
   if (t.view) {
     const v = t.view;
@@ -353,7 +353,7 @@ function navigate(url, t = active) {
   }
   t.loading = true;
   t.icon = null;
-  t.tint = null;
+
   t.preview = null;
   if (t.ready) {
     t.view.loadURL(url).catch(() => {});
@@ -365,6 +365,7 @@ function navigate(url, t = active) {
   remember();
 }
 function failed(t, msg) {
+  if (t === active) edges.stop();
   t.error = msg;
   t.loading = false;
   if (t === active) {
@@ -400,30 +401,11 @@ function adaptive(t) {
   t.adapted = on;
   call("dark", t.view.getWebContentsId(), on)
     .catch(() => {})
-    .then(() => setTimeout(() => tint(t), 200));
-}
-async function tint(t) {
-  if (
-    t !== active ||
-    !prefs.tint ||
-    !t.ready ||
-    t.error ||
-    t.capturing ||
-    !prefs.glass
-  )
-    return;
-  t.capturing = true;
-  try {
-    const url = t.url,
-      pic = await call("tint", t.view.getWebContentsId(), t.view.clientWidth);
-    if (pic && t.url === url && t === active) {
-      t.tint = pic;
-      theme();
-    }
-  } catch {
-  } finally {
-    t.capturing = false;
-  }
+    .then(() =>
+      setTimeout(() => {
+        if (t === active) edges.request();
+      }, 180),
+    );
 }
 function mount(t) {
   const v = document.createElement("webview");
@@ -444,6 +426,9 @@ function mount(t) {
     v.addEventListener(name, (e) => {
       if (t.view === v) fn(e);
     });
+  on("ipc-message", (e) => {
+    if (t === active && e.channel === "edges-dirty") edges.request();
+  });
   on("did-start-loading", () => {
     t.loading = true;
     renderTabs();
@@ -453,6 +438,8 @@ function mount(t) {
     if (e.isMainFrame && !e.isInPlace) {
       t.error = null;
       t.adapted = false;
+      t.departing = true;
+      if (t === active) edges.stop();
       t.preview = null;
       t.icon = null;
       if (t === active) {
@@ -480,18 +467,22 @@ function mount(t) {
   });
   on("dom-ready", () => {
     t.ready = true;
+    t.departing = false;
+    if (t === active) edges.refresh();
     v.setAudioMuted(t.muted);
     adaptive(t);
     if (t === active) stateControls();
   });
   on("did-stop-loading", () => {
     t.loading = false;
+    t.departing = false;
+    if (t === active) edges.refresh();
     if (!t.error && http(v.getURL())) {
       t.url = v.getURL();
       t.title = v.getTitle() || host(t.url);
       historyEntry(t);
       remember();
-      setTimeout(() => tint(t), 120);
+      if (t === active) edges.request();
       clearTimeout(t.previewTimer);
       t.previewTimer = setTimeout(() => {
         if (t === active) rememberPreview(t);
@@ -584,29 +575,8 @@ function renderTabs() {
     button("x", "X", "Закрыть вкладку", "close", 13) +
     "</div>";
   const ordered = arr;
-  const html = ordered.map(tab).join("");
-  const list = $("list");
-  const title =
-    group === "Вкладки"
-      ? arr.length +
-        " " +
-        (new Intl.PluralRules("ru").select(arr.length) === "one"
-          ? "вкладка"
-          : new Intl.PluralRules("ru").select(arr.length) === "few"
-            ? "вкладки"
-            : "вкладок")
-      : group;
-  list.innerHTML =
-    mode === "vertical"
-      ? '<button class="groupname" data-do="groups">' +
-        esc(title) +
-        ico("ChevronDown", 14) +
-        "</button>" +
-        html +
-        '<button class="add" data-do="new" title="Новая вкладка">' +
-        ico("Plus", 19) +
-        "<span>Новая вкладка</span></button>"
-      : "";
+  side.present(arr, mode);
+  const html = mode === "separate" ? ordered.map(tab).join("") : "";
   $("row").innerHTML =
     mode === "separate" && (arr.length > 1 || prefs.always) ? html : "";
   $("row").hidden = !$("row").innerHTML;
@@ -626,7 +596,11 @@ function renderTabs() {
     );
   }
 }
+let toolbarKey;
 function controls() {
+  const key = env.profiles.length + "-" + env.private;
+  if (toolbarKey === key) return stateControls();
+  toolbarKey = key;
   $("left").innerHTML =
     glass(
       button("sidebar", "PanelLeft", "Боковое меню") +
@@ -655,9 +629,9 @@ function controls() {
         button("overview", "Copy", "Обзор вкладок"),
     ) + glass(button("menu", "Ellipsis", "Меню"));
   $("rail").innerHTML =
-    button("bookmarks", "BookOpen", "Закладки") +
-    button("history", "History", "История") +
-    button("settings", "Settings", "Настройки");
+    button("bookmarks", "BookOpen", "Закладки", "", 16) +
+    button("history", "History", "История", "", 16) +
+    button("settings", "Settings", "Настройки", "", 16);
   stateControls();
 }
 function stateControls() {
@@ -835,18 +809,45 @@ function render() {
   for (const t of tabs) t.view?.classList.toggle("visible", t === active);
   if (prefs.layout !== "compact")
     for (const el of $("center").querySelectorAll(".tab")) el.remove();
-  renderTabs();
   controls();
+  renderTabs();
   start();
   errors();
-  document
-    .querySelector(".tab.chosen")
-    ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  if (prefs.layout === "vertical") side.ensureVisible();
+  else
+    document
+      .querySelector(".tab.chosen")
+      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
   if (prefs.layout === "compact")
     $("field").scrollIntoView({ block: "nearest", inline: "nearest" });
   observeGlass();
 }
 function dismiss() {
+  if (!pop.hidden && !reduced.matches && !body.classList.contains("resizing")) {
+    document.querySelectorAll(".exitMenu").forEach((n) => n.remove());
+    const ghost = pop.cloneNode(true);
+    ghost.removeAttribute("id");
+    ghost.classList.add("exitMenu");
+    ghost.inert = true;
+    ghost.style.width = pop.offsetWidth + "px";
+    ghost.style.height = pop.offsetHeight + "px";
+    ghost.querySelectorAll("[id],[data-do]").forEach((n) => {
+      n.removeAttribute("id");
+      n.removeAttribute("data-do");
+    });
+    body.appendChild(ghost);
+    ghost.scrollTop = pop.scrollTop;
+    const animation = motion(
+      ghost,
+      [
+        { opacity: 1, scale: "1" },
+        { opacity: 0, scale: ".94" },
+      ],
+      125,
+    );
+    if (animation) animation.onfinish = () => ghost.remove();
+    else ghost.remove();
+  }
   pop.hidden = true;
   type = "";
   pop.replaceChildren();
@@ -874,6 +875,8 @@ function position() {
 function show(key, el, html, cl = "") {
   if (el?.isConnected)
     el = { ...el.getBoundingClientRect().toJSON(), button: el };
+  document.querySelectorAll(".exitMenu").forEach((n) => n.remove());
+  const fresh = type !== key;
   type = key;
   anchor = el;
   pop.className = "glass " + cl;
@@ -881,6 +884,30 @@ function show(key, el, html, cl = "") {
   pop.innerHTML = html;
   pop.scrollTop = 0;
   position();
+  if (fresh) {
+    const r = pop.getBoundingClientRect();
+    const cx =
+      type === "suggest" || !el
+        ? r.width / 2
+        : Math.min(
+            r.width,
+            Math.max(0, el.left - r.left + (el.width || 0) / 2),
+          );
+    const above = el?.top > r.top + r.height / 2;
+    pop.style.transformOrigin = cx + "px " + (above ? "100%" : "0%");
+    pop.getAnimations().forEach((a) => a.cancel());
+    motion(
+      pop,
+      [
+        {
+          opacity: 0.15,
+          transform: "translateY(" + (above ? 7 : -7) + "px) scale(.93)",
+        },
+        { opacity: 1, transform: "none" },
+      ],
+      185,
+    );
+  }
   glassObserver.observe(pop);
   lens(pop);
 }
@@ -1006,7 +1033,7 @@ function panel(key, el) {
         ) +
         section("Поиск", Object.keys(engines), "engine") +
         toggle("glass", "Layers", "Эффект жидкого стекла") +
-        toggle("tint", "Palette", "Цвет страницы на панели") +
+        toggle("tint", "Palette", "Отражать страницу в панелях") +
         toggle("dark", "Moon", "Затемнять светлые сайты") +
         toggle("bar", "Star", "Панель избранного") +
         toggle("fullURL", "Link", "Показывать адрес полностью") +
@@ -1258,6 +1285,7 @@ function panel(key, el) {
         head(bookmarks.includes(b) ? "Изменить закладку" : "Новая закладка") +
         textField("name", b.title, "Название") +
         textField("url", b.url, "Адрес сайта") +
+        textField("bookFolder", b.folder || "", "Папка (необязательно)") +
         '<label><input type="checkbox" id="fav" ' +
         (b.fav ? "checked" : "") +
         '> В избранном</label><div class="actions">' +
@@ -1533,6 +1561,12 @@ async function overview() {
     '<button class="card createCard" data-do="new">' +
     ico("Plus", 32) +
     "Новая вкладка</button></div>";
+  motion(ov, [{ opacity: 0 }, { opacity: 1 }], 220);
+  motion(
+    ov.querySelector(".cards"),
+    [{ transform: "translateY(25px) scale(.94)" }, { transform: "none" }],
+    280,
+  );
   for (const t of current()) {
     if (ov.hidden) return;
     if (!t.ready || (t.preview && t !== active)) continue;
@@ -1554,6 +1588,7 @@ async function act(code, el) {
   const tab = byId(el?.closest?.("[data-tab]")?.dataset.tab) || t;
   const list = current();
   const idx = Number(el?.dataset?.index);
+  if (side.actHere(a, k, el)) return;
   if (
     [
       "menu",
@@ -1669,7 +1704,7 @@ async function act(code, el) {
           error: null,
           icon: null,
           loading: false,
-          tint: null,
+
           preview: null,
         });
         select(t);
@@ -1696,7 +1731,8 @@ async function act(code, el) {
       break;
     case "sidebar":
       if (prefs.layout !== "vertical") return panel("bookmarks", el);
-      prefs.width = prefs.width >= 144 ? 84 : prefs.wideWidth || 246;
+      if (prefs.width >= 144) prefs.wideWidth = prefs.width;
+      prefs.width = prefs.width >= 144 ? 84 : prefs.wideWidth || 236;
       apply();
       break;
     case "mute":
@@ -1749,7 +1785,7 @@ async function act(code, el) {
     case "toggle":
       prefs[k] = !prefs[k];
       if (k === "dark") tabs.forEach(adaptive);
-      if (["tint", "glass"].includes(k) && prefs.tint && prefs.glass) tint(t);
+
       apply();
       if (type === "privacy") panel("privacy", anchor);
       return;
@@ -1823,7 +1859,7 @@ async function act(code, el) {
     case "edit":
     case "addFav":
     case "bookmark":
-      if (!t.url && a === "bookmark") return panel("bookmarks", el);
+      if (!t.url && a === "bookmark") return act("bookmarks", el);
       editTarget =
         a === "edit"
           ? bookmarks[k]
@@ -1867,11 +1903,15 @@ async function act(code, el) {
         url = parse(input);
       if (!input || !url || url === searchURL(input))
         return toast("Введите адрес сайта");
+      const folder = $("bookFolder").value.trim().slice(0, 50);
+      if (["Избранное", "Список для чтения"].includes(folder))
+        return toast("Это имя уже занято. Укажите другое название папки");
       if (!bookmarks.includes(editTarget)) bookmarks.push(editTarget);
       Object.assign(editTarget, {
         title: $("name").value.trim() || host(url),
         url,
         fav: $("fav").checked,
+        folder,
       });
       save("bookmarks");
       render();
@@ -2048,11 +2088,19 @@ document.addEventListener("dragstart", (e) => {
   const tab = e.target.closest("[data-tab]");
   if (!tab) return;
   drag = +tab.dataset.tab;
+  $("hover").hidden = true;
+  tab.classList.add("dragging");
   e.dataTransfer.setData("text/plain", String(drag));
   e.dataTransfer.effectAllowed = "move";
 });
 document.addEventListener("dragover", (e) => {
-  if (drag && e.target.closest("[data-tab]")) e.preventDefault();
+  const candidate = e.target.closest("[data-tab]");
+  if (drag && candidate) {
+    e.preventDefault();
+    for (const n of document.querySelectorAll(".target"))
+      if (n !== candidate) n.classList.remove("target");
+    if (+candidate.dataset.tab !== drag) candidate.classList.add("target");
+  }
 });
 document.addEventListener("drop", (e) => {
   const node = e.target.closest("[data-tab]");
@@ -2068,15 +2116,22 @@ document.addEventListener("drop", (e) => {
   }
   drag = null;
 });
-document.addEventListener("dragend", () => (drag = null));
+document.addEventListener("dragend", () => {
+  drag = null;
+  for (const n of document.querySelectorAll(".dragging,.target"))
+    n.classList.remove("dragging", "target");
+});
 $("resize").onpointerdown = (e) => {
   const bar = e.currentTarget;
   bar.setPointerCapture(e.pointerId);
   body.classList.add("resizing");
+  side.selectTab();
+  renderTabs();
   bar.onpointermove = (ev) => {
     prefs.width = Math.max(84, Math.min(360, ev.clientX));
     body.style.setProperty("--rail", prefs.width + "px");
     body.classList.toggle("wide", prefs.width >= 144);
+    fitWindow();
   };
   bar.onlostpointercapture = () => {
     body.classList.remove("resizing");
@@ -2118,7 +2173,7 @@ document.addEventListener("mouseover", (e) => {
         innerHeight - h.offsetHeight - 10,
         prefs.layout === "vertical" ? r.top : r.bottom + 4,
       ) + "px";
-  }, 580);
+  }, 390);
 });
 document.addEventListener("mouseout", (e) => {
   const tab = e.target.closest("[data-tab]");
@@ -2156,6 +2211,7 @@ window.addEventListener("beforeunload", snapshot);
 function events(a, ...args) {
   const [x, y] = args;
   if (a === "sync") {
+    if (x === "bookmarks" || x === "later") side.invalidate();
     if (x === "bookmarks") bookmarks = y;
     if (x === "later") later = y;
     if (x === "history") historyList = y;
@@ -2173,6 +2229,7 @@ function events(a, ...args) {
   else if (a === "search") addTab(searchURL(x));
   else if (a === "video") {
     body.classList.toggle("video", x);
+    edges.refresh();
     if (x) toast(host(active.url) + " • Esc — выйти из полноэкранного режима");
   } else if (a === "blocked") {
     stats[x] = (stats[x] || 0) + 1;
@@ -2231,4 +2288,4 @@ async function boot() {
       }
   }, 60000);
 }
-boot();
+window.addEventListener("DOMContentLoaded", boot);

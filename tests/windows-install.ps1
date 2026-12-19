@@ -16,7 +16,7 @@ function Install-LumeTestBuild {
     foreach ($file in $exe, $uninstall, $menuLink, $key) {
         if (!(Test-Path $file)) { throw "Missing $file" }
     }
-    if ((Get-ItemProperty $key).DisplayVersion -ne '1.0.1') { throw 'Incorrect installed version' }
+    if ((Get-ItemProperty $key).DisplayVersion -ne '1.1.0') { throw 'Incorrect installed version' }
     Write-Host 'PASS install, Start menu, version and uninstall entry'
 }
 Install-LumeTestBuild

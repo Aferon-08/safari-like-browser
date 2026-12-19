@@ -368,7 +368,7 @@ function create(id = data.last || "home", priv = false, initial = "") {
       e.preventDefault();
       return;
     }
-    delete p.preload;
+    p.preload = path.join(__dirname, "edge-watch.cjs");
     Object.assign(p, {
       sandbox: true,
       contextIsolation: true,
@@ -594,19 +594,48 @@ ipcMain.handle("lume", async (e, action, ...args) => {
             : "globalThis.DarkReader?.disable();true",
         },
       ]);
-    case "tint": {
+    case "edges": {
       const g = guest();
-      const img = await g
-        .capturePage({
-          x: 0,
-          y: 0,
-          width: Math.max(1, Math.round(b)),
-          height: 36,
-        })
-        .catch(() => null);
-      if (img && !img.isEmpty())
-        return img.resize({ width: 96, height: 6 }).toDataURL();
-      break;
+      if (!w.isVisible() || w.isMinimized() || !allowedPage(g.getURL())) return;
+      const [width, height, vertical] = b;
+      if (
+        !Number.isInteger(width) ||
+        !Number.isInteger(height) ||
+        width < 1 ||
+        height < 1
+      )
+        return;
+      // Windows software compositing can leave a stale region on screen
+      // after a fast scroll, even when the canvas contains the new pixels.
+      // Request one repaint after a burst. This never captures the window.
+      if (
+        process.platform === "win32" &&
+        app.getGPUFeatureStatus().gpu_compositing !== "enabled"
+      ) {
+        clearTimeout(w.edgeTimer);
+        w.edgeTimer = setTimeout(() => {
+          if (!w.isDestroyed() && w.isVisible() && !w.isMinimized())
+            w.webContents.invalidate();
+        }, 110);
+      }
+      // Take two narrow strips directly from the isolated guest surface. No
+      // desktop capture, page JavaScript access or full-page polling.
+      async function sample(w, h, outW, outH) {
+        const image = await g
+          .capturePage(
+            { x: 0, y: 0, width: w, height: h },
+            { stayHidden: true },
+          )
+          .catch(() => null);
+        if (!image || image.isEmpty()) return;
+        return image
+          .resize({ width: outW, height: outH, quality: "good" })
+          .toBitmap();
+      }
+      return Promise.all([
+        sample(width, Math.min(54, height), 80, 5),
+        vertical ? sample(Math.min(112, width), height, 9, 80) : null,
+      ]);
     }
     case "preview": {
       const pic = await guest()

@@ -1,3 +1,6 @@
+!ifdef LUME_NATIVE_X64
+Target amd64-unicode
+!endif
 Unicode true
 RequestExecutionLevel user
 ManifestSupportedOS all

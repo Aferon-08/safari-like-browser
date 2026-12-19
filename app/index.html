@@ -8,23 +8,36 @@
     />
     <title>Lume</title>
     <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="sidebar.css" />
     <script defer src="vendor/icons.js"></script>
     <script defer src="glass.js"></script>
     <script defer src="browser.js"></script>
+    <script defer src="edges.js"></script>
+    <script defer src="sidebar.js"></script>
   </head>
   <body>
     <svg id="filters" width="0" height="0" aria-hidden="true">
       <defs></defs>
     </svg>
     <div id="backdrop"></div>
-    <div id="tint"></div>
+
     <div id="layout">
       <aside>
+        <div class="edgeLayer">
+          <canvas id="edgeCap" width="9" height="1"></canvas
+          ><canvas id="edgeLeft" width="9" height="80"></canvas>
+        </div>
+        <div id="sideHead"></div>
+        <div id="sideSearch"></div>
+        <div id="shelf" hidden></div>
         <div id="list"></div>
         <div id="rail"></div>
         <div id="resize"></div>
       </aside>
       <main>
+        <div class="edgeLayer">
+          <canvas id="edgeTop" width="80" height="5"></canvas>
+        </div>
         <header>
           <div id="left"></div>
           <div id="center">

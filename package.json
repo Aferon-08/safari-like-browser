@@ -1,7 +1,7 @@
 {
   "name": "lume-browser",
   "productName": "Lume",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "Lume — настольный браузер с вертикальными вкладками",
   "private": true,
   "main": "app/main.cjs",
@@ -15,7 +15,11 @@
     "bench": "node tests/bench.cjs",
     "prebench": "node scripts/assets.cjs",
     "test:packaged": "node tests/browser.cjs dist/Lume/resources/app.asar",
-    "installer": "node scripts/installer.cjs"
+    "installer": "node scripts/installer.cjs",
+    "test:panels": "node tests/panels.cjs",
+    "pretest:panels": "node scripts/assets.cjs",
+    "bench:panels": "node tests/panels.cjs --bench",
+    "prebench:panels": "node scripts/assets.cjs"
   },
   "devDependencies": {
     "@electron-internal/extract-zip": "1.0.11",

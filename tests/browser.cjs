@@ -161,6 +161,10 @@ async function test() {
   await page.keyboard.type("abc");
   await wait(() => type === "suggest");
   await key("Escape");
+  assert(await ui(() => prefs.width > 144));
+  await click("sidebar");
+  await wait(() => prefs.width === 84);
+  await page.waitForTimeout(330);
   await click("sidebar");
   await wait(() => prefs.width > 144);
   ok("address shortcut and sidebar");

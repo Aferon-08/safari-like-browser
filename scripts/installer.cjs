@@ -35,6 +35,9 @@ execFileSync(
   "makensis",
   [
     prefix + "V3",
+    ...(process.env.LUME_NATIVE_X64 === "1"
+      ? [prefix + "DLUME_NATIVE_X64"]
+      : []),
     prefix + "INPUTCHARSET",
     "UTF8",
     prefix + "DVERSION=" + version,
