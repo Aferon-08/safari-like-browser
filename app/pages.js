@@ -7,7 +7,10 @@ const sites = (() => {
     const show =
       id && !active.error && $("reader").hidden && $("overview").hidden;
     const r = stage.getBoundingClientRect();
+    const field = $("field").getBoundingClientRect();
     const rect = {
+      fieldRight: Math.round(field.right),
+      fieldBottom: Math.round(field.bottom),
       x: Math.round(r.left),
       y: Math.round(r.top),
       width: Math.round(r.width),

@@ -70,8 +70,12 @@
       }
     }
     const send = (...event) => {
+      if (event[0] === "sync" && event[1] === "prefs") panelTheme(event[2]);
       if (live) port.postMessage({ event });
     };
+    const { allOptions, setOption, internalPage } = ChromeUtils.importESModule(
+      base + "options.sys.mjs",
+    );
     const tabs = new Map(),
       ids = new WeakMap();
     const pane = document.getElementById("browser");
@@ -119,7 +123,20 @@
         }),
       );
     }
+    const anchor = html("div");
+    anchor.id = "lume-translation-anchor";
+    anchor.setAttribute("aria-hidden", "true");
+    anchor.style.cssText =
+      "position:fixed;width:1px;height:1px;pointer-events:none";
+    document.body.appendChild(anchor);
     function layout(id, rect, onTop) {
+      if (
+        Number.isFinite(rect.fieldRight) &&
+        Number.isFinite(rect.fieldBottom)
+      ) {
+        anchor.style.left = rect.fieldRight - 1 + "px";
+        anchor.style.top = rect.fieldBottom + 6 + "px";
+      }
       if (![rect.x, rect.y, rect.width, rect.height].every(Number.isFinite))
         return;
       const tab = tabs.get(id);
@@ -474,6 +491,8 @@
           : e.ctrlKey
             ? (e.shiftKey
                 ? {
+                    U: "translatePage",
+                    Comma: "allSettings",
                     E: "groups",
                     T: "undo",
                     N: "private",
@@ -643,16 +662,27 @@
       );
       if (failed) throw new Error("Could not clear all requested data");
     }
+    function panelTheme(prefs = {}) {
+      const root = document.documentElement;
+      root.setAttribute(
+        "lume-theme",
+        privateMode ? "dark" : prefs.theme || "system",
+      );
+      root.toggleAttribute("lume-glow", prefs.glow !== false);
+      root.toggleAttribute("lume-glass", prefs.glass !== false);
+    }
     async function handle({ action, args }) {
       const [a, b, c] = args;
       switch (action) {
         case "init":
           store = await connection;
+          panelTheme(store.state.prefs);
           return {
             ...(await store.data()),
             initial: window.lumeInitial,
             version,
             gecko: Services.appinfo.platformVersion,
+            options: allOptions(),
             windows: AppConstants.platform === "win",
             private: privateMode,
           };
@@ -669,6 +699,7 @@
             if (tab !== home && !ids.has(tab)) adopt(tab, tab !== initialTab);
           break;
         case "save":
+          if (a === "prefs") panelTheme(b);
           return store.save(a, b);
         case "storePreview":
           return store.preview(a, b, c);
@@ -676,11 +707,27 @@
         case "clearCache":
         case "revoke":
           return clearData(action);
-        case "licenses": {
-          const tab = gBrowser.addTrustedTab("about:license", {
-            skipAnimation: true,
-          });
-          gBrowser.selectedTab = tab;
+        case "options":
+          return allOptions();
+        case "setOption":
+          if (privateMode) throw Error("Regular profile only");
+          return setOption(a, b);
+        case "translatePage":
+          if (!shown || !valid(spec(shown.linkedBrowser))) return false;
+          await FullPageTranslationsPanel.open(new Event("command"));
+          return true;
+        case "licenses":
+        case "internalPage": {
+          const target = internalPage(action === "licenses" ? "licenses" : a);
+          if (!target) return;
+          const existing = [...tabs.values()].find(
+            (t) => !t.closing && spec(t.linkedBrowser) === target,
+          );
+          if (existing) send("activate", ids.get(existing));
+          else {
+            const tab = gBrowser.addTrustedTab(target, { skipAnimation: true });
+            gBrowser.selectedTab = tab;
+          }
           break;
         }
         case "defaultBrowser":

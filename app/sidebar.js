@@ -162,7 +162,19 @@ const side = (() => {
     box.replaceChildren();
     box.classList.toggle("wallThumb", !t.url);
     if (!t.url) return;
-    if (t.preview && !t.error) {
+    if (t.url.startsWith("about:") && !t.error) {
+      const mark = document.createElement("span");
+      mark.className = "systemPage";
+      mark.innerHTML = ico(
+        t.url.startsWith("about:logins")
+          ? "LockKeyhole"
+          : t.url.startsWith("about:addons")
+            ? "Layers"
+            : "Settings",
+        26,
+      );
+      box.append(mark);
+    } else if (t.preview && !t.error) {
       const img = document.createElement("img");
       img.alt = "";
       img.draggable = false;

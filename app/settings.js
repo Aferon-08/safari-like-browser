@@ -11,6 +11,7 @@ const preferences = (() => {
     ["web", "Globe", "Сайты и чтение"],
     ["security", "ShieldCheck", "Защита и данные"],
     ["permissions", "LockKeyhole", "Разрешения"],
+    ["advanced", "SlidersHorizontal", "Дополнительно"],
     ["about", "Info", "О браузере"],
   ];
   const shade = document.createElement("div");
@@ -33,6 +34,30 @@ const preferences = (() => {
     esc(label) +
     (desc ? "<small>" + esc(desc) + "</small>" : "") +
     '</span><i class="switch"></i></button>';
+  const nativeSwitch = (key, label, description = "") => {
+    const option = env.options?.[key];
+    if (!option) return "";
+    const disabled = option.locked || env.private;
+    const note = option.locked
+      ? "Управляется системой"
+      : env.private
+        ? "Доступно в обычном окне"
+        : description;
+    return (
+      '<button class="prefRow setting" role="switch" aria-checked="' +
+      option.checked +
+      '" data-do="nativeOption:' +
+      key +
+      '"' +
+      (disabled ? " disabled" : "") +
+      "><span>" +
+      esc(label) +
+      (note ? "<small>" + esc(note) + "</small>" : "") +
+      '</span><i class="switch"></i></button>'
+    );
+  };
+  const more = (key, icon, label) =>
+    link("enginePage:" + key, icon, label, "↗");
   const pick = (key, label, opts, desc = "") =>
     row(
       label,
@@ -139,6 +164,12 @@ const preferences = (() => {
           ) +
           groupBox(
             "Загрузки",
+            nativeSwitch("askFolder", "Спрашивать, куда сохранить файл"),
+            nativeSwitch(
+              "askNewTypes",
+              "Спрашивать, что делать с новыми типами файлов",
+            ),
+            more("downloads", "Folder", "Папка загрузок и приложения"),
             sw("showDownloads", "Кнопка загрузок сверху"),
             sw("notifyDownload", "Сообщать о завершении загрузки"),
             link("downloads", "CircleArrowDown", "Текущие загрузки", "Ctrl+J"),
@@ -193,6 +224,10 @@ const preferences = (() => {
               "Открывать ссылки из новых окон в фоне",
               "Для ссылок, запрашивающих отдельное окно.",
             ),
+            nativeSwitch(
+              "linkBackground",
+              "Открывать ссылки по Ctrl+клику в фоне",
+            ),
             sw("muteNew", "Отключать звук в новых вкладках"),
           )
         );
@@ -214,6 +249,11 @@ const preferences = (() => {
               "tint",
               "Отражать страницу в панелях",
               "При включённом стекле панели отображают цвета верхнего и левого краёв сайта.",
+            ),
+            sw(
+              "glow",
+              "Подсветка цветных элементов",
+              "Мягкий свет у индикатора загрузки, выбранных вкладок и переключателей.",
             ),
             sw("bar", "Показывать панель избранного", "Ctrl+Shift+B"),
           ) +
@@ -310,6 +350,15 @@ const preferences = (() => {
       case "web":
         return (
           groupBox(
+            "Перевод и языки",
+            nativeSwitch(
+              "translate",
+              "Предлагать перевод страниц",
+              "Перевести страницу вручную можно через меню страницы или по Ctrl+Shift+U.",
+            ),
+            more("languages", "Languages", "Языки и перевод"),
+          ) +
+          groupBox(
             "Веб-страницы",
             pick(
               "pageZoom",
@@ -389,12 +438,49 @@ const preferences = (() => {
             link("revoke", "LockKeyhole", "Сбросить выданные разрешения"),
           )
         );
+      case "advanced":
+        return (
+          groupBox(
+            "Движок браузера",
+            more("all", "SlidersHorizontal", "Все настройки Firefox"),
+            more("addons", "Layers", "Расширения и темы"),
+            more("sync", "UserRound", "Синхронизация Firefox"),
+            '<p class="prefHint">Откроются в этом окне. Внешний вид панелей, поиск и рабочие пространства настраиваются в Lume.</p>',
+          ) +
+          groupBox(
+            "Пароли и автозаполнение",
+            nativeSwitch("rememberPasswords", "Предлагать сохранять пароли"),
+            nativeSwitch(
+              "fillPasswords",
+              "Автоматически заполнять логины и пароли",
+            ),
+            nativeSwitch("generatePasswords", "Предлагать надёжные пароли"),
+            nativeSwitch("passwordAlerts", "Предупреждать об утечках паролей"),
+            more("passwords", "LockKeyhole", "Сохранённые пароли"),
+            more("autofill", "UserRound", "Параметры автозаполнения"),
+          ) +
+          groupBox(
+            "Сеть и конфиденциальность",
+            nativeSwitch("httpsOnly", "Только HTTPS в обычных окнах"),
+            nativeSwitch("httpsPrivate", "Только HTTPS в частных окнах"),
+            more("privacy", "Shield", "Защита, файлы cookie и DNS"),
+            more("permissions", "ShieldCheck", "Разрешения сайтов"),
+          ) +
+          groupBox(
+            "Навигация и доступность",
+            nativeSwitch("smooth", "Плавная прокрутка"),
+            nativeSwitch("textZoom", "Масштабировать только текст"),
+            nativeSwitch("searchOnType", "Искать на странице при вводе текста"),
+            more("accessibility", "TextAlignStart", "Специальные возможности"),
+          )
+        );
       case "about":
         return (
           groupBox(
             "Версии",
             row("Lume", "<b>" + esc(env.version) + "</b>"),
             row("Gecko", esc(env.gecko)),
+            more("all", "SlidersHorizontal", "Все настройки Firefox"),
             link("licenses", "FileText", "Лицензии компонентов"),
           ) +
           groupBox(
@@ -408,6 +494,8 @@ const preferences = (() => {
               ["Вернуть вкладку", "Ctrl+Shift+T"],
               ["Чтение", "F9"],
               ["Настройки", "Ctrl+,"],
+              ["Все настройки Firefox", "Ctrl+Shift+,"],
+              ["Перевести страницу", "Ctrl+Shift+U"],
             ].map(([name, key]) => row(name, "<kbd>" + esc(key) + "</kbd>")),
           )
         );
@@ -453,6 +541,12 @@ const preferences = (() => {
     dismiss();
     query = "";
     section = "general";
+    call("options").then((options) => {
+      if (JSON.stringify(env.options) !== JSON.stringify(options)) {
+        env.options = options;
+        refresh();
+      }
+    });
     const nav = categories
       .map(([id, icon, label]) => item("prefCategory:" + id, icon, label))
       .join("");
@@ -491,7 +585,22 @@ const preferences = (() => {
     $("layout").inert = false;
   }
   function handle(a, k) {
-    if (a === "defaultBrowser") {
+    if (a === "enginePage") {
+      dismiss();
+      call("internalPage", k).catch(() => toast("Не удалось открыть страницу"));
+    } else if (a === "nativeOption") {
+      const option = env.options[k];
+      if (option && !option.locked && !env.private)
+        call("setOption", k, !option.checked)
+          .then((options) => {
+            env.options = options;
+            for (const button of pop.querySelectorAll(
+              "[data-do='nativeOption:" + k + "']",
+            ))
+              button.setAttribute("aria-checked", String(options[k].checked));
+          })
+          .catch(() => toast("Не удалось сохранить настройку"));
+    } else if (a === "defaultBrowser") {
       call("defaultBrowser")
         .then(() =>
           toast("В параметрах Windows выберите Lume для HTTP и HTTPS"),

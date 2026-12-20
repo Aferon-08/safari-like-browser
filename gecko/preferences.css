@@ -1,0 +1,31 @@
+@media (forced-colors: none) {
+  :root#preferences-root {
+    --color-accent-primary: light-dark(#0575ee, #418eff);
+    --color-accent-primary-hover: light-dark(#0064da, #61a1ff);
+    --background-color-canvas: light-dark(#f1f3f7, #202226);
+    --background-color-box: light-dark(#fff, #2b2d33);
+    --text-color: light-dark(#192331, #f6f8fc);
+    --border-radius-medium: 10px;
+    --border-radius-large: 16px;
+    --button-border-radius: 13px;
+    --button-background-color-primary: #097afa;
+    --button-text-color-primary: white;
+    --input-border-radius: 12px;
+    --focus-outline-color: #3288ff;
+    font-family: "Segoe UI Variable Text", "Segoe UI", sans-serif;
+    background: var(--background-color-canvas);
+  }
+  #preferences-body #categories {
+    background:
+      linear-gradient(150deg, light-dark(#e2ecfa, #263246), transparent 68%),
+      light-dark(#e9ecf2, #24272e);
+    border-inline-end: 1px solid light-dark(#22324015, #ffffff16);
+  }
+  #preferences-body moz-page-nav-button[selected] {
+    --background-color-selected: #087df8;
+  }
+  #preferences-body :is(h1, h2) {
+    letter-spacing: -0.035em;
+    font-weight: 600;
+  }
+}

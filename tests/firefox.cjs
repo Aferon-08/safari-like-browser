@@ -303,6 +303,21 @@ async function check() {
     );
   }
   ok("toolbar and sidebar follow the viewport when scrolling");
+  hit("Control_L+Shift_L+comma");
+  await wait(
+    () => windows().some((w) => w.includes("Настройки")),
+    "native settings in Lume",
+    18500,
+  );
+  assert.equal(windows().length, 1);
+  await sleep(750);
+  show("advanced");
+  hit("Control_L+w");
+  await wait(
+    () => windows().some((w) => w.includes("Cool region")),
+    "back from preferences",
+  );
+  ok("native settings open and close inside the same Lume window");
   await stop();
   console.log("All checks passed", count);
 }

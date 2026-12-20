@@ -124,7 +124,34 @@ def prepare(source, out, dev=False):
                 content = (APP / "assets/logo.png").read_bytes()
             if name == "chrome/browser/content/branding/about-logo.svg":
                 content = (APP / "assets/logo.svg").read_bytes()
+            if name == BASE + "translations/fullPageTranslationsPanel.js":
+                marker = b"PanelMultiView.openPopup(panel, target, {"
+                assert content.count(marker) == 1
+                content = content.replace(
+                    marker,
+                    b'PanelMultiView.openPopup(panel, document.getElementById("lume-translation-anchor") || target, {',
+                )
+            if name == BASE + "preferences/DefaultBrowserHelper.mjs":
+                # Windows registration belongs to the Lume launcher, not the
+                # internal Gecko executable. Lume has its own settings action.
+                marker = b"get canCheck() {"
+                assert marker in content
+                content = content.replace(
+                    marker,
+                    b"get canCheck() { if (Services.appinfo.name === 'Lume') return false;",
+                )
+            if name == BASE + "preferences/preferences.xhtml":
+                assert b"</head>" in content
+                content = content.replace(
+                    b"</head>",
+                    b'<link rel="stylesheet" href="chrome://browser/content/lume/preferences.css"/></head>',
+                )
             if name == BASE + "browser.xhtml":
+                assert b"</head>" in content
+                content = content.replace(
+                    b"</head>",
+                    b'<link rel="stylesheet" href="chrome://browser/content/lume/popups.css"/></head>',
+                )
                 assert b"</html:body>" in content
                 content = content.replace(
                     b"</html:body>",
@@ -173,7 +200,7 @@ def prepare(source, out, dev=False):
             "vendor/icons.js",
         ] + ["assets/" + p.name for p in (APP / "assets").iterdir()]:
             new.writestr(BASE + "lume/" + filename, (APP / filename).read_bytes())
-        for f in [*NATIVE.glob("*.js"), *NATIVE.glob("*.mjs")]:
+        for f in [*NATIVE.glob("*.js"), *NATIVE.glob("*.mjs"), *NATIVE.glob("*.css")]:
             js = f.read_text().replace("@LUME_VERSION@", VERSION)
             new.writestr(BASE + "lume/" + f.name, js.encode())
 

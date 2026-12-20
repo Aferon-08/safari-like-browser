@@ -263,6 +263,7 @@ function getPrefs(p) {
     dark: false,
     exceptions: [],
     glass: true,
+    glow: true,
     tint: true,
     report: true,
     favorites: true,
@@ -284,6 +285,7 @@ function theme() {
   body.classList.toggle("dark", dark || env.private);
   body.classList.toggle("private", env.private);
   body.classList.toggle("plain", !prefs.glass);
+  body.classList.toggle("glow", !!prefs.glow);
   body.classList.toggle("start", !active?.url);
   body.classList.toggle("wide", prefs.width >= 144);
   body.dataset.layout = prefs.layout;
@@ -1190,11 +1192,13 @@ function panel(key, el) {
       html =
         head(site) +
         sub(
-          t.error
-            ? "Нет соединения"
-            : t.url.startsWith("https:")
-              ? "Защищённое соединение"
-              : "Соединение без шифрования",
+          t.url.startsWith("about:")
+            ? "Внутренняя страница Lume"
+            : t.error
+              ? "Нет соединения"
+              : t.url.startsWith("https:")
+                ? "Защищённое соединение"
+                : "Соединение без шифрования",
         ) +
         '<div class="seg">' +
         button("minus", "Minus", "Уменьшить") +
@@ -1204,6 +1208,14 @@ function panel(key, el) {
         button("plus", "Plus", "Увеличить") +
         "</div>" +
         item("reader", "BookOpenText", "Режим чтения", "F9") +
+        (http(t.url)
+          ? item(
+              "translatePage",
+              "Languages",
+              "Перевести страницу",
+              "Ctrl+Shift+U",
+            )
+          : "") +
         toggle("dark", "Moon", "Запрашивать тёмную тему") +
         (prefs.dark
           ? item(
@@ -1816,6 +1828,15 @@ async function act(code, el) {
       else if (!$("find").hidden) closeFind();
       else if (t.loading) v?.stop();
       break;
+    case "allSettings":
+      dismiss();
+      return call("internalPage", "all");
+    case "translatePage":
+      dismiss();
+      if (!http(t.url)) return toast("Откройте сайт для перевода");
+      if (!(await call("translatePage").catch(() => false)))
+        toast("Перевод страницы сейчас недоступен");
+      return;
     case "licenses":
     case "min":
     case "max":
@@ -2535,6 +2556,7 @@ async function boot() {
     for (const t of tabs)
       if (
         t.ready &&
+        http(t.url) &&
         t !== active &&
         !t.sound &&
         (!t.pinned || prefs.sleepPinned) &&

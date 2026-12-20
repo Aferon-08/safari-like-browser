@@ -911,3 +911,12 @@ body[data-layout="vertical"]:has(#list:not([hidden]):not(.full))
 #list.full .add {
   visibility: hidden;
 }
+.systemPage {
+  display: grid;
+  place-items: center;
+  color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 11%, transparent);
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+}

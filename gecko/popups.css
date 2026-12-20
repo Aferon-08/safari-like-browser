@@ -1,0 +1,165 @@
+/* Only browser chrome. Website controls and security indicators retain their
+   original semantics, labels, tab order and focus handling. */
+@media (forced-colors: none) {
+  :root[lume-theme="dark"] :is(panel, menupopup) {
+    color-scheme: dark !important;
+  }
+  :root[lume-theme="light"] :is(panel, menupopup) {
+    color-scheme: light !important;
+  }
+  :root[lume-theme] :is(panel, menupopup) {
+    --lume-paper: light-dark(#f7f9fd, #282b32);
+    --lume-text: light-dark(#17202f, #f5f7fd);
+    --lume-edge: light-dark(#1d324528, #ffffff30);
+    --lume-tint: light-dark(#0879ed, #287fff);
+    --panel-background-color: var(--lume-paper) !important;
+    --panel-text-color: var(--lume-text) !important;
+    --panel-border-color: var(--lume-edge) !important;
+    --panel-border-radius: 17px !important;
+    --button-background-color: light-dark(#1826450e, #ffffff14);
+    --button-background-color-hover: light-dark(#293c5619, #ffffff21);
+    --button-background-color-primary: var(--lume-tint) !important;
+    --button-background-color-primary-hover: #086cde !important;
+    --button-background-color-primary-active: #095dc0 !important;
+    --button-text-color-primary: white !important;
+    --button-border-radius: 12px !important;
+    --link-color: light-dark(#0064cb, #85bcff);
+    --focus-outline-color: var(--lume-tint);
+    --color-accent-primary: var(--lume-tint);
+    font:
+      13px/1.45 "Segoe UI Variable Text",
+      "Segoe UI",
+      sans-serif;
+  }
+  :root[lume-glass]
+    :is(
+      panel[type="arrow"],
+      panel.translations-panel,
+      #notification-popup
+    )::part(content) {
+    background:
+      linear-gradient(155deg, light-dark(#fff9, #ffffff0c), transparent 54%),
+      color-mix(in srgb, var(--lume-paper) 97%, transparent) !important;
+    box-shadow:
+      inset 0 1px 0 light-dark(#fff, #ffffff14),
+      0 5px 16px #07152626 !important;
+  }
+  :root[lume-theme] menupopup {
+    --panel-border-radius: 12px !important;
+  }
+  :root[lume-theme] menupopup :is(menuitem, menu) {
+    border-radius: 7px;
+  }
+  :root[lume-theme]
+    :is(.translations-panel, #notification-popup, #password-notification) {
+    --panel-padding: 16px !important;
+    --input-border-color: var(--lume-edge);
+    --input-border-radius: 10px;
+    --button-border-radius: 16px !important;
+    --button-min-height: 32px;
+  }
+  .translations-panel .translations-panel-view,
+  #select-translations-panel {
+    font:
+      13px/1.48 "Segoe UI Variable Text",
+      "Segoe UI",
+      sans-serif !important;
+    width: min(390px, 88vw) !important;
+    background: transparent !important;
+  }
+  .translations-panel :is(.translations-panel-header, .panel-header) {
+    padding: 16px 17px 4px !important;
+    border: none !important;
+    background: transparent !important;
+  }
+  .translations-panel
+    :is(.panel-header h1, .translations-panel-header-wrapper) {
+    display: flex;
+    align-items: center;
+    text-align: start !important;
+    font-size: 15px !important;
+    font-weight: 600 !important;
+    line-height: 1.26;
+    letter-spacing: -0.2px;
+  }
+  .translations-panel .translations-panel-header-wrapper::before {
+    content: "";
+    display: block;
+    width: 30px;
+    height: 30px;
+    margin-inline-end: 10px;
+    flex-shrink: 0;
+    border-radius: 10px;
+    background: linear-gradient(155deg, #44adff, #116bf3);
+    background-image:
+      url("chrome://browser/skin/translations.svg"),
+      linear-gradient(155deg, #44adff, #116bf3);
+    background-repeat: no-repeat;
+    background-size: 18px, cover;
+    background-position: center;
+    -moz-context-properties: fill;
+    fill: white;
+  }
+  .translations-panel
+    :is(
+      #full-page-translations-panel-intro,
+      .translations-panel-content label
+    ) {
+    color: light-dark(#535f70, #c4c9d5);
+    font-size: 12px;
+  }
+  #full-page-translations-panel-lang-selection > label {
+    margin-block: 10px 5px !important;
+    font-weight: 600;
+  }
+  .translations-panel menulist {
+    appearance: none !important;
+    background-color: light-dark(#ffffffdf, #ffffff10) !important;
+    border: 1px solid var(--lume-edge) !important;
+    border-radius: 10px !important;
+    padding: 6px 10px !important;
+    min-height: 35px;
+    color: var(--lume-text) !important;
+  }
+  .translations-panel menulist:hover {
+    background-color: light-dark(#edf4ff, #ffffff1f) !important;
+  }
+  .translations-panel .panel-footer {
+    padding: 12px 16px 16px !important;
+    border: none !important;
+    background: transparent !important;
+  }
+  :root[lume-theme]
+    :is(.translations-panel, #notification-popup)
+    moz-button::part(button) {
+    border-radius: 16px !important;
+    min-height: 32px;
+  }
+  :root[lume-theme]
+    :is(.translations-panel, #notification-popup)
+    moz-button[type="primary"]::part(button) {
+    background: var(--lume-tint) !important;
+    color: white !important;
+    border: 0 !important;
+  }
+  :root[lume-theme]
+    :is(.translations-panel, #notification-popup)
+    moz-button[type="primary"]:hover::part(button) {
+    background: #076bdc !important;
+  }
+  :root[lume-glow]
+    :is(.translations-panel, #notification-popup)
+    moz-button[type="primary"]:not([disabled])::part(button),
+  :root[lume-glow]
+    .translations-panel
+    .translations-panel-header-wrapper::before {
+    box-shadow: 0 2px 10px #0b82ff40;
+  }
+}
+
+/* X11 without window compositing cannot render transparent corners. */
+@media (-moz-platform: linux) and (not (-moz-gtk-csd-transparency-available)) {
+  :root[lume-theme] :is(panel, menupopup) {
+    --panel-border-radius: 0px !important;
+  }
+}
