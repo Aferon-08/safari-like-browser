@@ -10,6 +10,8 @@ $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\LumeBrowser'
 $client = 'HKCU:\Software\Clients\StartMenuInternet\Lume'
 $progid = 'HKCU:\Software\Classes\LumeURL'
 $registration = 'HKCU:\Software\RegisteredApplications'
+$taskbarKey = 'HKCU:\Software\Mozilla\Lume\TaskBarIDs'
+$appId = 'Lume.Browser.Desktop'
 if ((Test-Path $path) -or (Test-Path $profileDir) -or (Test-Path $menuLink) -or (Test-Path $key)) {
     throw 'Expected a clean user account'
 }
@@ -19,11 +21,14 @@ function Install-LumeTestBuild {
     foreach ($file in $exe, $uninstall, $menuLink, $key, $client, $progid) {
         if (!(Test-Path $file)) { throw "Missing $file" }
     }
-    if ((Get-ItemProperty $key).DisplayVersion -ne '2.2.0') { throw 'Incorrect installed version' }
+    if ((Get-ItemProperty $key).DisplayVersion -ne '2.3.0') { throw 'Incorrect installed version' }
     $urls = Get-ItemProperty "$client\Capabilities\URLAssociations"
     if ($urls.http -ne 'LumeURL' -or $urls.https -ne 'LumeURL' -or
         (Get-ItemProperty $registration).Lume -ne 'Software\Clients\StartMenuInternet\Lume\Capabilities' -or
         (Get-Item "$progid\shell\open\command").GetValue('') -ne ('"' + $exe + '" --open-url -- "%1"')) { throw 'Incorrect browser registration' }
+    if ((Get-Item $taskbarKey).GetValue((Join-Path $path 'engine')) -ne $appId) { throw 'Missing Gecko taskbar registration' }
+    $link = (New-Object -ComObject WScript.Shell).CreateShortcut($menuLink)
+    if ($link.TargetPath -ne $exe -or $link.Arguments) { throw 'Shortcut does not relaunch the profile-aware launcher' }
     Write-Host 'PASS install, Start menu, version and uninstall entry'
 }
 Install-LumeTestBuild
@@ -59,7 +64,7 @@ try {
     $stale = Join-Path $startup.FullName 'scriptCache-current.bin'
     Set-Content $stale 'stale browser script'
     $oldScript = (Get-FileHash $stale).Hash
-    Start-Process $exe
+    Start-Process $menuLink
     for ($i=0; $i -lt 60; $i++) {
         Start-Sleep -Seconds 1
         $browser = Get-Process -Name 'Lume' -ErrorAction SilentlyContinue | Where-Object {
@@ -76,7 +81,7 @@ try {
     Start-Sleep -Seconds 2
     if ((Get-FileHash $state).Hash -ne $legacyHash -or !(Test-Path $newState)) { throw 'Failed profile migration' }
     $stamp = Get-Content (Join-Path $newDir 'lume-build') -Raw
-    if ($stamp -notlike '2.2.0 *' -or ((Test-Path $stale) -and (Get-FileHash $stale).Hash -eq $oldScript)) {
+    if ($stamp -notlike '2.3.0 *' -or ((Test-Path $stale) -and (Get-FileHash $stale).Hash -eq $oldScript)) {
         throw 'Stale browser code after upgrade'
     }
     Write-Host 'PASS Windows Gecko launch, script cache refresh, migration, navigation and JavaScript'
@@ -84,7 +89,53 @@ try {
     Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
 public static class LumeCaption {
+    [StructLayout(LayoutKind.Sequential)]
+    struct PropertyKey { public Guid format; public uint id; }
+    [StructLayout(LayoutKind.Explicit, Size=24)]
+    struct Variant {
+        [FieldOffset(0)] public ushort vt;
+        [FieldOffset(8)] public IntPtr pointer;
+        [FieldOffset(8)] public short flag;
+    }
+    [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IPropertyStore {
+        void GetCount(out uint count);
+        void GetAt(uint i, out PropertyKey key);
+        void GetValue(ref PropertyKey key, out Variant value);
+    }
+    [DllImport("shell32.dll")] static extern int SHGetPropertyStoreForWindow(IntPtr hwnd, ref Guid iid, out IPropertyStore store);
+    [DllImport("ole32.dll")] static extern int PropVariantClear(ref Variant value);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] static extern IntPtr LoadLibraryEx(string path, IntPtr file, uint flags);
+    [DllImport("kernel32.dll")] static extern bool FreeLibrary(IntPtr module);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int LoadString(IntPtr module, uint id, StringBuilder text, int size);
+    static string Property(IPropertyStore store, uint id) {
+        var key = new PropertyKey { format = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), id = id };
+        store.GetValue(ref key, out var v);
+        try {
+            if (v.vt == 31) return Marshal.PtrToStringUni(v.pointer);
+            if (v.vt == 11 && v.flag != 0) return "true";
+            return "";
+        } finally { PropVariantClear(ref v); }
+    }
+    public static void CheckTaskbar(IntPtr hwnd, string shortcut, string path, string expected) {
+        var iid = typeof(IPropertyStore).GUID;
+        Marshal.ThrowExceptionForHR(SHGetPropertyStoreForWindow(hwnd, ref iid, out var window));
+        var link = Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("00021401-0000-0000-C000-000000000046")));
+        ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Load(shortcut, 0);
+        foreach (var store in new[] { window, (IPropertyStore)link }) {
+            string id = Property(store, 5);
+            Console.WriteLine("AppUserModelID: " + id + " display: " + Property(store, 4) + " relaunch: " + Property(store, 2));
+            if (id != expected || Property(store, 9) == "true") throw new Exception("Wrong taskbar identity or pinning disabled");
+        }
+        var module = LoadLibraryEx(path, IntPtr.Zero, 2);
+        try {
+            var text = new StringBuilder(128);
+            LoadString(module, 103, text, text.Capacity);
+            if (text.ToString() != "Lume") throw new Exception("Wrong taskbar string: " + text);
+        } finally { FreeLibrary(module); }
+    }
     [StructLayout(LayoutKind.Sequential)]
     struct Point { public int x, y; }
     [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr hwnd, ref Point point);
@@ -98,6 +149,8 @@ public static class LumeCaption {
     }
 }
 '@
+    [LumeCaption]::CheckTaskbar($window, $menuLink, $engine, $appId)
+    Write-Host 'PASS window and Start shortcut share AUMID, no pinning veto, taskbar string is Lume'
     $caption = [LumeCaption]::Hit($window, 140, 26)
     $control = [LumeCaption]::Hit($window, 44, 26)
     if ($caption -ne 2 -or $control -eq 2) {
@@ -141,4 +194,5 @@ if ((Get-FileHash $newState).Hash -ne $before -or (Get-FileHash $state).Hash -ne
     throw 'Unexpected deletion during uninstall'
 }
 if ((Get-ItemProperty $registration).Lume) { throw 'Stale browser registration' }
+if ((Test-Path $taskbarKey) -and (Get-Item $taskbarKey).GetValue((Join-Path $path 'engine'))) { throw 'Stale taskbar registration' }
 Write-Host 'PASS uninstall removed the app, preserving profile and unrelated files'

@@ -22,6 +22,10 @@ VIAddVersionKey /LANG=1049 "LegalCopyright" "Lume contributors"
 !include "MUI2.nsh"
 !include "x64.nsh"
 !include "WinVer.nsh"
+!include "Win\COM.nsh"
+!include "Win\Propkey.nsh"
+!define LUME_AUMID "Lume.Browser.Desktop"
+!define TASKBAR_IDS "Software\Mozilla\Lume\TaskBarIDs"
 !define REGKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\LumeBrowser"
 !define CLIENT "Software\Clients\StartMenuInternet\Lume"
 !define PROGID "Software\Classes\LumeURL"
@@ -61,8 +65,38 @@ Function .onInit
   StrCpy $INSTDIR "$LOCALAPPDATA\Programs\Lume"
 FunctionEnd
 
+; Explorer pairs the engine's top-level window with a shortcut by AppUserModelID.
+; Keep the target on the profile-aware launcher, even when pinned from a window.
+Function LumeShortcut
+  Pop $9
+  CreateShortcut "$9" "$INSTDIR\Lume.exe" "" "$INSTDIR\Lume.exe" 0 SW_SHOWNORMAL "" "Lume"
+  !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ShellLink} ${IID_IPersistFile} r0 ""
+  ${If} $0 P<> 0
+    ${IPersistFile::Load} $0 '("$9",${STGM_READWRITE}).r1'
+    ${If} $1 = 0
+      ${IUnknown::QueryInterface} $0 '("${IID_IPropertyStore}",.r1)'
+      ${If} $1 P<> 0
+        System::Call '*${SYSSTRUCT_PROPERTYKEY}(${PKEY_AppUserModel_ID})p.r2'
+        System::Call '*(&w64 "${LUME_AUMID}")p.r3'
+        System::Call '*${SYSSTRUCT_PROPVARIANT}(${VT_LPWSTR},,p r3)p.r4'
+        ${IPropertyStore::SetValue} $1 '($2,$4).r5'
+        ${If} $5 = 0
+          ${IPropertyStore::Commit} $1 ""
+          ${IPersistFile::Save} $0 '("$9",1)'
+        ${EndIf}
+        System::Free $4
+        System::Free $3
+        System::Free $2
+        ${IUnknown::Release} $1 ""
+      ${EndIf}
+    ${EndIf}
+    ${IUnknown::Release} $0 ""
+  ${EndIf}
+FunctionEnd
+
 Function DesktopShortcut
-  CreateShortcut "$DESKTOP\Lume.lnk" "$INSTDIR\Lume.exe"
+  Push "$DESKTOP\Lume.lnk"
+  Call LumeShortcut
   WriteRegDWORD HKCU "${REGKEY}" "DesktopShortcut" 1
 FunctionEnd
 
@@ -110,7 +144,15 @@ Section "Lume"
   ${EndIf}
   SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
-  CreateShortcut "$SMPROGRAMS\Lume.lnk" "$INSTDIR\Lume.exe"
+  ; WinTaskbar::GenerateAppUserModelID looks up the *engine directory*.
+  WriteRegStr HKCU "${TASKBAR_IDS}" "$INSTDIR\engine" "${LUME_AUMID}"
+  Push "$SMPROGRAMS\Lume.lnk"
+  Call LumeShortcut
+  ReadRegDWORD $0 HKCU "${REGKEY}" "DesktopShortcut"
+  ${If} $0 == 1
+  ${AndIf} ${FileExists} "$DESKTOP\Lume.lnk"
+    Call DesktopShortcut
+  ${EndIf}
   ; Advertise HTTP(S) to Windows. Only the user can select the default.
   WriteRegStr HKCU "${PROGID}" "" "URL:Lume"
   WriteRegStr HKCU "${PROGID}" "URL Protocol" ""
@@ -152,6 +194,9 @@ Section "Uninstall"
     Delete "$DESKTOP\Lume.lnk"
   ${EndIf}
   Delete "$SMPROGRAMS\Lume.lnk"
+  DeleteRegValue HKCU "${TASKBAR_IDS}" "$INSTDIR\engine"
+  DeleteRegKey /ifempty HKCU "${TASKBAR_IDS}"
+  DeleteRegKey /ifempty HKCU "Software\Mozilla\Lume"
   !include "..\dist\remove.nsh"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"

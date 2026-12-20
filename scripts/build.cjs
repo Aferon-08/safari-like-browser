@@ -50,7 +50,7 @@ async function build() {
   vi.setStringValues(
     { lang: 1033, codepage: 1200 },
     {
-      FileDescription: "Lume Browser",
+      FileDescription: "Lume",
       ProductName: "Lume",
       InternalName: "Lume",
       OriginalFilename: "Lume.exe",

@@ -171,6 +171,7 @@ const preferences = (() => {
             ),
             more("downloads", "Folder", "Папка загрузок и приложения"),
             sw("showDownloads", "Кнопка загрузок сверху"),
+            sw("autoDownloads", "Открывать панель в начале загрузки"),
             sw("notifyDownload", "Сообщать о завершении загрузки"),
             link("downloads", "CircleArrowDown", "Текущие загрузки", "Ctrl+J"),
           )

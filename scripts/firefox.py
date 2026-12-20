@@ -56,6 +56,12 @@ def prepare(source, out, dev=False):
         "datareporting.policy.dataSubmissionEnabled": False,
         "termsofuse.bypassNotification": True,
         "browser.shell.checkDefaultBrowser": False,
+        # Use the installed Lume shortcut for all windows. Firefox's jump
+        # list tasks would run the engine without the launcher and profile.
+        "browser.privateWindowSeparation.enabled": False,
+        "browser.taskbar.lists.enabled": False,
+        "browser.download.panel.shown": True,
+        "browser.download.alwaysOpenPanel": False,
         "browser.aboutwelcome.enabled": False,
         "browser.startup.homepage": "about:blank",
         "browser.startup.page": 0,
@@ -190,6 +196,8 @@ def prepare(source, out, dev=False):
             "index.html",
             "liquid.js",
             "browser.js",
+            "downloads.js",
+            "downloads.css",
             "sidebar.js",
             "workspaces.js",
             "settings.js",

@@ -81,7 +81,6 @@ let env,
   group = "Личное",
   active,
   seq = 0,
-  downloads = [],
   anchor,
   type = "",
   choices = [],
@@ -246,6 +245,7 @@ function getPrefs(p) {
     muteNew: false,
     recentCount: 4,
     showDownloads: true,
+    autoDownloads: true,
     notifyDownload: true,
     sleepPinned: false,
     closeFocus: "next",
@@ -781,10 +781,7 @@ function stateControls() {
   document.querySelector("[data-do=forward]").disabled =
     !v?.canGoForward() && !t.forward;
   document.title = (t.title || "Начальная страница") + " — Lume";
-  document.querySelector(".dl").classList.toggle(
-    "busy",
-    downloads.some((d) => ["starting", "progressing"].includes(d.status)),
-  );
+  document.querySelector(".dl").classList.toggle("busy", downloadPanel.busy());
 }
 function favMarkup(x, i, bar = false) {
   return (
@@ -969,6 +966,33 @@ function menuOrigin() {
   };
 }
 function dismiss() {
+  if (pop.inert) return;
+  $("right")
+    .querySelector('[data-do="menu"]')
+    ?.setAttribute("aria-expanded", "false");
+  $("hover").hidden = true;
+  clearTimeout(hoverTimer);
+  if (
+    type === "downloads" &&
+    !pop.hidden &&
+    !body.classList.contains("resizing")
+  ) {
+    // Keep the actual scroll position, CSS and Gecko overlay until the
+    // last frame. Opening another panel cancels this synchronously.
+    type = "";
+    pop.inert = true;
+    LumeLiquid.open(pop, menuOrigin(), {
+      dark: body.classList.contains("dark"),
+      glow: prefs.glow,
+      glass: prefs.glass,
+      onClose() {
+        pop.hidden = true;
+        pop.inert = false;
+        pop.replaceChildren();
+      },
+    });
+    return;
+  }
   const opening = LumeLiquid.cancel();
   if (type === "settings") {
     preferences.leave();
@@ -1037,17 +1061,13 @@ function dismiss() {
     if (animation) animation.onfinish = animation.oncancel = remove;
     else remove();
   }
-  $("right")
-    .querySelector('[data-do="menu"]')
-    ?.setAttribute("aria-expanded", "false");
   pop.hidden = true;
   type = "";
   pop.replaceChildren();
-  $("hover").hidden = true;
-  clearTimeout(hoverTimer);
 }
 function position() {
-  if (pop.hidden || type === "settings" || type === "quick") return;
+  if (pop.hidden || pop.inert || type === "settings" || type === "quick")
+    return;
   const origin = docked.has(type) && menuOrigin();
   if (origin) {
     pop.style.left =
@@ -1449,11 +1469,7 @@ function panel(key, el) {
         item("dismiss", "X", "Отмена");
       break;
     case "downloads":
-      cl = "large";
-      html = head("Загрузки") + '<div id="results"></div>';
-      show(key, el, html, cl);
-      showFiles();
-      return;
+      return downloadPanel.open(el);
     case "edit": {
       const b = editTarget;
       html =
@@ -1551,53 +1567,6 @@ function fillList() {
   }
   $("results").innerHTML =
     out || empty(q ? "Ничего не найдено" : "Список пока пуст");
-  position();
-}
-function showFiles() {
-  if (type !== "downloads") return;
-  $("results").innerHTML =
-    downloads
-      .map((d) => {
-        const done = d.status === "completed",
-          ongoing = ["starting", "progressing"].includes(d.status);
-        const hint = done
-          ? "Загружено"
-          : ongoing
-            ? d.paused
-              ? "Пауза"
-              : "Загрузка"
-            : d.status === "cancelled"
-              ? "Отменено"
-              : "Прервано";
-        return (
-          '<div class="entry"><span>' +
-          esc(d.name) +
-          "<small>" +
-          hint +
-          " · " +
-          Math.round(d.received / 1024) +
-          " КБ</small>" +
-          (ongoing
-            ? '<progress value="' +
-              d.received +
-              '" max="' +
-              (d.size || 1) +
-              '"></progress>'
-            : "") +
-          "</span>" +
-          (done
-            ? button("show:" + d.id, "FolderOpen", "Показать в папке")
-            : ongoing
-              ? button(
-                  (d.paused ? "resume:" : "pause:") + d.id,
-                  d.paused ? "Play" : "Pause",
-                  "Пауза / продолжить",
-                ) + button("cancel:" + d.id, "X", "Отменить")
-              : "") +
-          "</div>"
-        );
-      })
-      .join("") || empty("Нет загрузок в этом окне");
   position();
 }
 function matchesFor(q) {
@@ -2249,12 +2218,8 @@ async function act(code, el) {
       );
       render();
       break;
-    case "pause":
-    case "resume":
-    case "cancel":
-    case "show":
-      call("download", k, a);
-      return;
+    case "file":
+      return downloadPanel.act(k, val);
     case "find":
     case "findNext":
       if (!v) return;
@@ -2569,13 +2534,9 @@ function events(a, ...args) {
     clearTimeout(sleepTimer);
     sleepTimer = setTimeout(() => save("stats"), 500);
   } else if (a === "download") {
-    const i = downloads.findIndex((d) => d.id === x.id);
-    if (i >= 0) downloads[i] = x;
-    else downloads.unshift(x);
-    stateControls();
-    showFiles();
-    if (prefs.notifyDownload && x.status === "completed")
-      toast("Загрузка завершена");
+    downloadPanel.update(x, y);
+  } else if (a === "downloadRemoved") {
+    downloadPanel.remove(x);
   } else act(a);
 }
 function external(url) {

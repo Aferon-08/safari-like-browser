@@ -11,11 +11,33 @@ const LumeLiquid = (() => {
     running = null;
     return opening;
   }
-  function open(surface, source, { dark, glow, glass, native = false }) {
+  function open(
+    surface,
+    source,
+    { dark, glow, glass, native = false, onClose },
+  ) {
+    if (onClose && running?.surface === surface && running.reverse) {
+      running.reverse(onClose);
+      return;
+    }
     cancel();
-    if (!surface || reduced.matches || contrast.matches) return;
+    if (!surface || reduced.matches || contrast.matches) return onClose?.();
     if (!glass || !source) {
-      surface.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 125 });
+      const fade = surface.animate([{ opacity: 0 }, { opacity: 1 }], {
+        duration: 150,
+        direction: onClose ? "reverse" : "normal",
+        fill: "both",
+      });
+      running = {
+        surface,
+        stop() {
+          fade.cancel();
+          onClose?.();
+        },
+      };
+      fade.onfinish = () => {
+        if (running?.surface === surface) cancel();
+      };
       return;
     }
     // Keep the temporary liquid entirely outside the popup's hit area.
@@ -51,17 +73,10 @@ const LumeLiquid = (() => {
       svg("stop", grad, { offset: [0, 0.23, 0.82, 1][i], "stop-color": color });
     const material = {
       fill: "url(#lume-liquid-fill)",
-      stroke: dark ? "#ffffff65" : "#ffffffde",
+      stroke: dark ? "#95b1d43d" : "#b6cce843",
       "stroke-width": 0.9,
     };
     const bead = svg("path", drop, material);
-    const shine = svg("path", drop, {
-      fill: "none",
-      stroke: "#fff",
-      "stroke-opacity": 0.84,
-      "stroke-width": 1.7,
-      "stroke-linecap": "round",
-    });
     if (glow) bead.style.filter = "drop-shadow(0 3px 6px #2889fd91)";
     const animations = [];
     const play = (node, frames) => {
@@ -93,7 +108,9 @@ const LumeLiquid = (() => {
           opacity: 1,
           transform: "translate(4px,-4px) scale(.16,.11)",
           borderRadius: "33%",
-          easing: "cubic-bezier(.22,.67,.23,1)",
+          easing: onClose
+            ? "cubic-bezier(.34,.25,.55,1)"
+            : "cubic-bezier(.22,.67,.23,1)",
         },
         {
           offset: 0.8,
@@ -120,7 +137,7 @@ const LumeLiquid = (() => {
       }
     // A cubic waist connects the button and the falling bead. Its two
     // edges meet before the bead expands into the full-size panel.
-    let raf;
+    let raf, finish;
     function draw() {
       const t = Math.min(1, (popup.currentTime || 0) / duration);
       const pull = Math.min(1, t / 0.33);
@@ -139,26 +156,39 @@ const LumeLiquid = (() => {
       const split = `M -14 31 Q 0 ${tip + 6} 14 31 Q 0 38 -14 31 Z
         M ${-r} ${y} ${arc} A ${r} ${r} 0 1 0 ${-r} ${y} Z`;
       bead.setAttribute("d", t < 0.33 ? joined : split);
-      shine.setAttribute(
-        "d",
-        `M ${-r * 0.74} ${y - 2} Q ${-r * 0.6} ${y - r * 0.78} ${-r * 0.19} ${y - r * 0.78}`,
-      );
       drop.style.opacity = String(
         Math.min(1, t / 0.075, Math.max(0, (0.455 - t) / 0.065)),
       );
-      if (t < 0.455) raf = requestAnimationFrame(draw);
-      else drop.remove();
+      if (finish || t < 0.455) raf = requestAnimationFrame(draw);
     }
     const stop = () => {
       cancelAnimationFrame(raf);
       drop.remove();
       for (const a of animations) a.cancel();
+      finish?.();
     };
-    running = { stop };
+    // Reverse the same timeline, including a click during the opening.
+    // From rest skip the final settling bounce on the way back.
+    function reverse(callback) {
+      finish = callback;
+      const time = Math.min(popup.currentTime || 0, duration * 0.82);
+      cancelAnimationFrame(raf);
+      if (time <= 0) return cancel();
+      for (const a of animations) {
+        a.currentTime = time;
+        a.playbackRate = -1.2;
+        a.play();
+      }
+      draw();
+    }
+    running = { surface, stop, reverse };
     popup.onfinish = () => {
       if (running?.stop === stop) cancel();
     };
-    draw();
+    if (onClose) {
+      popup.currentTime = duration * 0.82;
+      reverse(onClose);
+    } else draw();
   }
   reduced.addEventListener("change", cancel);
   return { open, cancel };

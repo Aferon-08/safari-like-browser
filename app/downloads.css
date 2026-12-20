@@ -1,0 +1,204 @@
+#popover.filePanel {
+  display: flex;
+  flex-direction: column;
+  width: min(436px, calc(100vw - 20px));
+  padding: 0;
+  overflow: hidden;
+}
+.filePanel .heading {
+  flex: none;
+  padding: 11px 12px 9px 19px;
+  gap: 4px;
+  border-bottom: 1px solid var(--line);
+}
+.filePanel .heading strong {
+  font-size: 16px;
+  font-weight: 620;
+  letter-spacing: -0.35px;
+}
+.filePanel .heading button,
+.fileActions button {
+  height: 30px;
+  width: 30px;
+  padding: 0;
+  color: var(--ink);
+  background: var(--hover);
+  border-radius: 50%;
+}
+.filePanel button:not(:disabled):hover {
+  color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 15%, transparent);
+}
+#fileCount {
+  margin: 1px auto 0 3px;
+  font-variant-numeric: tabular-nums;
+}
+#fileList {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.fileRow {
+  margin: 0 17px;
+  padding: 15px 1px 16px;
+}
+.fileRow + .fileRow {
+  border-top: 1px solid var(--line);
+}
+.fileLine,
+.fileActions,
+.fileStats,
+.filePrompt > div {
+  display: flex;
+  align-items: center;
+}
+.fileLine {
+  gap: 11px;
+}
+.fileInfo {
+  display: grid;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+.fileName,
+.fileAmount {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.fileName {
+  font-weight: 600;
+  font-size: 13.5px;
+  line-height: 18px;
+}
+.fileIcon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 39px;
+  border-radius: 11px;
+  color: var(--mark);
+  background: color-mix(in srgb, var(--mark) 13%, transparent);
+  --mark: var(--blue);
+}
+[data-state="completed"] .fileIcon {
+  --mark: #158856;
+}
+.dark [data-state="completed"] .fileIcon {
+  --mark: #45d590;
+}
+:is([data-state="paused"], [data-state="cancelled"]) .fileIcon {
+  --mark: var(--muted);
+}
+:is([data-state="interrupted"], [data-state="blocked"]) .fileIcon {
+  --mark: #ed643c;
+}
+.fileActions {
+  gap: 6px;
+}
+.fileActions button:first-child:not(:disabled) {
+  color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 14%, transparent);
+}
+.fileActions button:disabled {
+  opacity: 0.42;
+}
+.fileActions
+  button:is([data-do^="file:cancel:"], [data-do^="file:remove:"]):hover {
+  color: #f04941;
+  background: #fa4a3e21;
+}
+.fileProgress progress {
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 5px;
+  border: none;
+  background: color-mix(in srgb, var(--ink) 11%, transparent);
+  border-radius: 9px;
+  margin: 13px 0 9px;
+  overflow: hidden;
+}
+.fileProgress progress::-moz-progress-bar {
+  background: linear-gradient(90deg, #0870ff, #21acff);
+  border-radius: 9px;
+}
+.fileProgress progress:indeterminate::-moz-progress-bar {
+  width: 35%;
+  animation: transfer-indeterminate 1.6s ease-in-out infinite alternate;
+}
+@keyframes transfer-indeterminate {
+  to {
+    transform: translateX(185%);
+  }
+}
+[data-state="paused"] progress::-moz-progress-bar {
+  animation: none;
+  background: var(--muted);
+}
+.fileStats,
+.fileAmount {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.fileStats {
+  gap: 10px;
+  min-height: 16px;
+}
+.fileStats span:first-child {
+  font-weight: 550;
+  color: var(--ink);
+}
+.fileStats span:nth-child(2) {
+  margin-left: auto;
+}
+.fileStats span:last-child:not(:empty) {
+  color: var(--blue);
+  min-width: 32px;
+  text-align: right;
+  font-weight: 600;
+}
+.filePrompt {
+  margin-top: 12px;
+  background: var(--hover);
+  padding: 12px;
+  border-radius: 14px;
+}
+.filePrompt > div {
+  justify-content: flex-end;
+  gap: 5px;
+  margin-top: 10px;
+}
+.filePrompt button {
+  border-radius: 14px;
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+  background: var(--hover);
+}
+.filePrompt button:last-child {
+  color: white;
+  background: #d6322d;
+}
+.filePrompt button:last-child:hover {
+  color: white;
+  background: #bd231e;
+}
+#noFiles .empty {
+  margin: 0;
+  padding: 24px;
+}
+@media (forced-colors: none) {
+  body.glow .fileRow[data-state="progressing"] progress {
+    filter: drop-shadow(0 1px 4px #168aff93);
+  }
+  body.glow .fileRow[data-state="progressing"] .fileIcon svg {
+    filter: drop-shadow(0 1px 5px #138bff85);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fileProgress progress:indeterminate::-moz-progress-bar {
+    animation: none;
+  }
+}

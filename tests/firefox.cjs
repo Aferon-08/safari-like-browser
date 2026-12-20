@@ -11,6 +11,20 @@ fs.mkdirSync(dir, { recursive: true });
 const root = fs.mkdtempSync(path.join(dir, "gecko-")),
   profile = path.join(root, "Gecko", "home");
 fs.mkdirSync(profile, { recursive: true });
+const files = path.join(root, "downloads");
+fs.mkdirSync(files);
+// Simulate an existing profile with the native first-use popup enabled.
+fs.writeFileSync(
+  path.join(profile, "user.js"),
+  `
+user_pref("browser.download.folderList", 2);
+user_pref("browser.download.dir", ${JSON.stringify(files)});
+user_pref("browser.download.useDownloadDir", true);
+user_pref("browser.download.always_ask_before_handling_new_types", false);
+user_pref("browser.download.alwaysOpenPanel", true);
+user_pref("browser.download.panel.shown", false);
+`,
+);
 const app = path.resolve(process.env.LUME_RUNTIME || "dist/test-firefox");
 const binary = process.env.LUME_RUNTIME
   ? path.join(app, "firefox")
@@ -102,7 +116,38 @@ const identity = http.createServer((req, res) => {
     res.end();
   });
 });
+const offsets = [];
+let stopped = 0;
+function transfer(req, res) {
+  const short = req.url === "/notes.txt";
+  const total = short ? 1024 : 32 * 1024 * 1024;
+  let offset = Number(req.headers.range?.match(/^bytes=(\d+)-/)?.[1] || 0);
+  const headers = {
+    "Content-Type": short ? "text/plain" : "application/octet-stream",
+    "Content-Disposition": 'attachment; filename="' + req.url.slice(1) + '"',
+    "Content-Length": total - offset,
+    "Accept-Ranges": "bytes",
+    ETag: '"demo"',
+    "Cache-Control": "no-store",
+  };
+  if (offset)
+    headers["Content-Range"] = `bytes ${offset}-${total - 1}/${total}`;
+  res.writeHead(offset ? 206 : 200, headers);
+  if (short) return res.end(Buffer.alloc(total, 65));
+  offsets.push(offset);
+  const block = Buffer.alloc(65536, 42);
+  const timer = setInterval(() => {
+    if (offset === total) return res.end();
+    res.write(block);
+    offset += block.length;
+  }, 62);
+  res.on("close", () => {
+    clearInterval(timer);
+    stopped++;
+  });
+}
 const pages = http.createServer((req, res) => {
+  if (["/test.zip", "/notes.txt"].includes(req.url)) return transfer(req, res);
   agent = req.headers["user-agent"];
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   if (req.url === "/return") {
@@ -114,7 +159,10 @@ const pages = http.createServer((req, res) => {
      <style>body{background:#115162;color:white;font:24px sans-serif}button{position:fixed;inset:0;border:none;background:#115162;color:white;font-size:48px}</style>
      <form action="${service}/signin" method="POST" target="identity"><input name="state" value="1234"><button>Continue</button></form>
      <script>addEventListener('message',e=>{if(e.origin===location.origin&&e.data==='done'){document.title="Authenticated";document.querySelector("button").innerText=document.title;localStorage.test="ok";}})</script>`);
-  } else if (req.url === "/two")
+  } else if (req.url === "/files")
+    res.end(`<title>Transfers</title><style>body{background:#be2213}a{position:fixed;inset:0 0 50%}a+a{inset:50% 0 0}</style>
+      <a download href="/test.zip">Slow</a><a download href="/notes.txt">Small</a>`);
+  else if (req.url === "/two")
     res.end(
       "<title>Second page</title><style>body{background:#cd8545;color:white}</style><h1>New page</h1><article>" +
         "<p>Browser fixture. A small article for checking the selection, navigation, search, zoom and reader controls in this browser.</p>".repeat(
@@ -373,6 +421,52 @@ async function check() {
   await wait(() => selected()?.title === "Light site", "return to light");
   hit("Escape");
   ok("a live site follows Lume's manual color scheme in both directions");
+  hit("Control_L+l", "!0.25", "#" + origin + "/files", "Return");
+  await wait(() => selected()?.title === "Transfers", "download page");
+  hit(at(540, 300));
+  const part = () => fs.readdirSync(files).some((f) => f.endsWith(".part"));
+  await wait(part, "partial download");
+  await sleep(1300);
+  show("downloads");
+  const pause = at(width - 82, 144),
+    remove = at(width - 44, 144),
+    close = at(width - 38, 84);
+  hit(pause);
+  await wait(() => stopped === 1, "pause in auto-opened Lume panel");
+  assert(part());
+  hit(pause);
+  await wait(() => offsets.length === 2, "resume");
+  assert(offsets[1] > 0, "must use a byte range on resume");
+  await sleep(650);
+  hit(remove);
+  await wait(() => stopped === 2 && !part(), "cancel and remove partial data");
+  ok("automatic Lume panel, pause, HTTP range resume and cancellation");
+  hit(close, "Control_L+j", "!0.65");
+  show("reopened");
+  assert(
+    readColor("reopened", left + width - 40, top + 130) < 45,
+    "quick reopen",
+  );
+  hit(close, "!0.6");
+  show("closed");
+  assert(
+    readColor("closed", left + width - 40, top + 130) > 105,
+    "close button",
+  );
+  ok("fast reopen during retraction and dismissal with the close button");
+  hit(at(540, height - 100));
+  const notes = path.join(files, "notes.txt");
+  await wait(
+    () => fs.existsSync(notes) && fs.statSync(notes).size === 1024,
+    "save small file",
+  );
+  await sleep(800);
+  hit(remove);
+  assert(fs.existsSync(notes), "trash icon must first ask for confirmation");
+  hit(at(width - 95, 228));
+  await wait(() => !fs.existsSync(notes), "confirmed deletion");
+  ok("completed file remains on disk until explicit confirmation");
+  hit("Escape", "!0.55");
   await stop();
   console.log("All checks passed", count);
 }

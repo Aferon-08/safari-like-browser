@@ -636,47 +636,10 @@
     const { connect } = ChromeUtils.importESModule(base + "storage.sys.mjs");
     const connection = connect(privateMode, send);
     let store;
-    const transfers = new Map(),
-      transferIds = new WeakMap();
-    let downloadList;
-    function notify(d) {
-      let id = transferIds.get(d);
-      if (!id) {
-        id = String(++serial);
-        transferIds.set(d, id);
-        transfers.set(id, d);
-      }
-      send("download", {
-        id,
-        name: PathUtils.filename(d.target.path),
-        received: d.currentBytes,
-        total: d.totalBytes,
-        paused: d.canceled && d.hasPartialData,
-        status: d.succeeded
-          ? "completed"
-          : d.error
-            ? "interrupted"
-            : d.canceled && !d.hasPartialData
-              ? "cancelled"
-              : "progressing",
-      });
-    }
-    const downloads = {
-      onDownloadAdded: notify,
-      onDownloadChanged: notify,
-      onDownloadRemoved(d) {
-        transfers.delete(transferIds.get(d));
-      },
-    };
-    async function watchDownloads() {
-      const { Downloads } = ChromeUtils.importESModule(
-        "resource://gre/modules/Downloads.sys.mjs",
-      );
-      downloadList = await Downloads.getList(
-        privateMode ? Downloads.PRIVATE : Downloads.PUBLIC,
-      );
-      if (live) await downloadList.addView(downloads);
-    }
+    const { watchDownloads } = ChromeUtils.importESModule(
+      base + "downloads.sys.mjs",
+    );
+    let downloadView;
     async function filePicker(mode, content) {
       const fp = Cc["@mozilla.org/filepicker;1"].createInstance(
         Ci.nsIFilePicker,
@@ -853,7 +816,8 @@
           // its profile. Such a tab has outgrown its blank placeholder.
           if (home && !isHome(home)) home = null;
           ready = true;
-          watchDownloads().catch(log);
+          downloadView = watchDownloads(window, privateMode, send);
+          downloadView.ready.catch(log);
           for (const tab of [...gBrowser.tabs])
             if (tab !== home && !ids.has(tab)) adopt(tab, tab !== initialTab);
           break;
@@ -923,24 +887,8 @@
               .sendQuery("Lume:Article");
           break;
         }
-        case "download": {
-          const d = transfers.get(String(b));
-          if (!d) return;
-          if (a === "pause") return d.cancel();
-          if (a === "cancel") {
-            await d.cancel();
-            return d.removePartialData();
-          }
-          if (a === "resume") return d.start();
-          if (a === "show" && d.succeeded) {
-            const file = Cc["@mozilla.org/file/local;1"].createInstance(
-              Ci.nsIFile,
-            );
-            file.initWithPath(d.target.path);
-            file.reveal();
-          }
-          break;
-        }
+        case "download":
+          return downloadView?.command(a, b);
         case "createPage":
           return attach(blank());
         case "layout":
@@ -1013,7 +961,7 @@
         clearTimeout(edgeTimer);
         port.close();
         store?.close();
-        downloadList?.removeView(downloads);
+        downloadView?.close();
         gBrowser.removeTabsProgressListener(progress);
       },
       { once: true },

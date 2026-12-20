@@ -11,6 +11,13 @@ function brandWindows(engine) {
     ignoreCert: true,
   });
   const resources = res.NtExecutableResource.from(host);
+  // The shell resolves the taskbar's indirect display name with LoadString,
+  // independently of the executable's VERSIONINFO.
+  const strings = res.Resource.StringTable.fromEntries(1033, resources.entries);
+  if (strings.getById(103) !== "Firefox")
+    throw Error("Check the taskbar display name in the new Gecko build");
+  strings.setById(103, "Lume");
+  strings.replaceStringEntriesForExecutable(resources);
   const icons = res.Data.IconFile.from(
     fs.readFileSync("app/assets/logo.ico"),
   ).icons.map((i) => i.data);
