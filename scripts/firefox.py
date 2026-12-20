@@ -129,7 +129,7 @@ def prepare(source, out, dev=False):
                 assert content.count(marker) == 1
                 content = content.replace(
                     marker,
-                    b'PanelMultiView.openPopup(panel, document.getElementById("lume-translation-anchor") || target, {',
+                    b'PanelMultiView.openPopup(panel, document.getElementById("lume-panel-anchor") || target, {',
                 )
             if name == BASE + "preferences/DefaultBrowserHelper.mjs":
                 # Windows registration belongs to the Lume launcher, not the
@@ -155,6 +155,7 @@ def prepare(source, out, dev=False):
                 assert b"</html:body>" in content
                 content = content.replace(
                     b"</html:body>",
+                    b'<html:script src="chrome://browser/content/lume/liquid.js"></html:script>\n'
                     b'<html:script src="chrome://browser/content/lume/host.js"></html:script>\n</html:body>',
                 )
             if name.endswith(("/branding/brand.ftl", "/branding/brand.properties")):
@@ -187,6 +188,7 @@ def prepare(source, out, dev=False):
             new.writestr(name, content)
         for filename in [
             "index.html",
+            "liquid.js",
             "browser.js",
             "sidebar.js",
             "workspaces.js",

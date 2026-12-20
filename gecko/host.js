@@ -95,6 +95,7 @@
     const attach = (tab) => {
       const id = ++serial;
       tabs.set(id, tab);
+      applyScheme(tab.linkedBrowser);
       ids.set(tab, id);
       return id;
     };
@@ -126,11 +127,56 @@
       );
     }
     const anchor = html("div");
-    anchor.id = "lume-translation-anchor";
+    anchor.id = "lume-panel-anchor";
     anchor.setAttribute("aria-hidden", "true");
     anchor.style.cssText =
       "position:fixed;width:1px;height:1px;pointer-events:none";
     document.body.appendChild(anchor);
+    let source;
+    // Keep the original permission notification, principal, delays, focus
+    // and event handlers. Only replace its otherwise hidden URL-bar anchor.
+    const notification = document.getElementById("notification-popup");
+    if (notification) {
+      const open = notification.openPopup;
+      notification.openPopup = function (original, options, ...args) {
+        if (!source || document.documentElement.hasAttribute("inDOMFullscreen"))
+          return open.call(this, original, options, ...args);
+        const placement = "bottomright topright";
+        return open.call(
+          this,
+          anchor,
+          options && typeof options === "object"
+            ? { ...options, position: placement }
+            : placement,
+          ...args,
+        );
+      };
+    }
+    const anchored = (panel) =>
+      panel === notification || panel.id === "full-page-translations-panel";
+    window.addEventListener(
+      "popupshowing",
+      ({ target }) => {
+        if (!anchored(target) || !source) return;
+        send("nativePanel", true);
+        target.setAttribute("animate", "false");
+        target.ensureInitialized();
+        const root = document.documentElement;
+        LumeLiquid.open(target.panelContent, source, {
+          dark: root.getAttribute("lume-theme") === "dark",
+          glow: root.hasAttribute("lume-glow"),
+          glass: root.hasAttribute("lume-glass"),
+          native: true,
+        });
+      },
+      true,
+    );
+    window.addEventListener("popuphiding", ({ target }) => {
+      if (anchored(target)) {
+        LumeLiquid.cancel();
+        send("nativePanel", false);
+      }
+    });
     // Native caption hit testing preserves snapping and maximized-window drags.
     const grips = [];
     function updateTitleBar(regions) {
@@ -165,13 +211,11 @@
     }
     function layout(id, rect, onTop) {
       updateTitleBar(rect.titleBar);
-      if (
-        Number.isFinite(rect.fieldRight) &&
-        Number.isFinite(rect.fieldBottom)
-      ) {
-        anchor.style.left = rect.fieldRight - 1 + "px";
-        anchor.style.top = rect.fieldBottom + 6 + "px";
-      }
+      if ([rect.menuX, rect.menuY, rect.panelTop].every(Number.isFinite)) {
+        source = { x: rect.menuX, y: rect.menuY };
+        anchor.style.left = Math.min(innerWidth - 11, source.x + 17) + "px";
+        anchor.style.top = rect.panelTop - 1 + "px";
+      } else source = null;
       if (![rect.x, rect.y, rect.width, rect.height].every(Number.isFinite))
         return;
       const tab = tabs.get(id);
@@ -300,6 +344,7 @@
         }
         const tab = tabs.get(tabId(b));
         if (!tab) return;
+        applyScheme(b, uri.spec);
         const inplace = flags & W.LOCATION_CHANGE_SAME_DOCUMENT;
         if (!inplace) blockedOnPage.delete(b);
         emit(tab, inplace ? "did-navigate-in-page" : "did-navigate", {
@@ -428,11 +473,13 @@
       if (!b) return;
       switch (cmd) {
         case "loadURL":
-          if (valid(arg))
+          if (valid(arg)) {
+            applyScheme(b, arg);
             b.loadURI(Services.io.newURI(arg), {
               triggeringPrincipal:
                 Services.scriptSecurityManager.createNullPrincipal({}),
             });
+          }
           break;
         case "remove":
           tabs.delete(id);
@@ -697,15 +744,91 @@
       );
       if (failed) throw new Error("Could not clear all requested data");
     }
-    function panelTheme(prefs = {}) {
-      const root = document.documentElement;
-      root.setAttribute(
-        "lume-theme",
-        privateMode ? "dark" : prefs.theme || "system",
+    // The sandboxed shell can inherit a Gecko theme that differs from
+    // Windows' app mode. Resolve that once here for the UI and the web tabs.
+    const schemeMedia = window.matchMedia("(prefers-color-scheme: dark)");
+    function readSystemDark() {
+      if (AppConstants.platform === "win") {
+        let key;
+        try {
+          key = Cc["@mozilla.org/windows-registry-key;1"].createInstance(
+            Ci.nsIWindowsRegKey,
+          );
+          key.open(
+            key.ROOT_KEY_CURRENT_USER,
+            "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+            key.ACCESS_READ,
+          );
+          if (key.hasValue("AppsUseLightTheme"))
+            return key.readIntValue("AppsUseLightTheme") === 0;
+        } catch {
+          // The key can be absent or inaccessible on managed devices.
+        } finally {
+          key?.close();
+        }
+      }
+      return schemeMedia.matches;
+    }
+    let systemDark = readSystemDark(),
+      appearance = {},
+      themeKey;
+    function resolvedDark() {
+      return (
+        privateMode ||
+        appearance.theme === "dark" ||
+        (appearance.theme !== "light" && systemDark)
       );
+    }
+    function applyScheme(browser, url = spec(browser)) {
+      const context = browser?.browsingContext;
+      if (!context) return;
+      let dark = resolvedDark();
+      if (valid(url) && appearance.dark) {
+        const host = new URL(url).hostname.replace(/^www\./, "");
+        dark = !appearance.exceptions?.includes(host);
+      }
+      const mode = dark ? "dark" : "light";
+      if (context.prefersColorSchemeOverride !== mode)
+        context.prefersColorSchemeOverride = mode;
+    }
+    function panelTheme(prefs = {}) {
+      appearance = prefs;
+      const root = document.documentElement;
+      root.setAttribute("lume-theme", resolvedDark() ? "dark" : "light");
       root.toggleAttribute("lume-glow", prefs.glow !== false);
       root.toggleAttribute("lume-glass", prefs.glass !== false);
+      const key = JSON.stringify([
+        resolvedDark(),
+        prefs.dark,
+        prefs.exceptions,
+      ]);
+      if (themeKey === key) return;
+      themeKey = key;
+      for (const tab of tabs.values()) applyScheme(tab.linkedBrowser);
+      setTimeout(() => {
+        if (live) dirty();
+      }, 210);
     }
+    function refreshSystem() {
+      const dark = readSystemDark();
+      if (systemDark === dark) return;
+      systemDark = dark;
+      panelTheme(appearance);
+      send("systemTheme", dark);
+    }
+    schemeMedia.addEventListener("change", refreshSystem);
+    window.addEventListener("activate", refreshSystem);
+    // Also catch app-mode changes that Gecko's custom theme masks.
+    const checkTheme =
+      AppConstants.platform === "win" && !privateMode
+        ? setInterval(() => {
+            if (
+              !document.hidden &&
+              (!appearance.theme || appearance.theme === "system")
+            )
+              refreshSystem();
+          }, 1800)
+        : null;
     async function handle({ action, args }) {
       const [a, b, c] = args;
       switch (action) {
@@ -717,6 +840,7 @@
             initial: window.lumeInitial,
             version,
             gecko: Services.appinfo.platformVersion,
+            systemDark,
             options: allOptions(),
             windows: AppConstants.platform === "win",
             private: privateMode,
@@ -734,7 +858,11 @@
             if (tab !== home && !ids.has(tab)) adopt(tab, tab !== initialTab);
           break;
         case "save":
-          if (a === "prefs") panelTheme(b);
+          if (a === "prefs") {
+            if (b.theme === "system" && appearance.theme !== "system")
+              refreshSystem();
+            panelTheme(b);
+          }
           return store.save(a, b);
         case "storePreview":
           return store.preview(a, b, c);
@@ -793,14 +921,6 @@
             return browser.browsingContext.currentWindowGlobal
               .getActor("AboutReader")
               .sendQuery("Lume:Article");
-          break;
-        }
-        case "dark": {
-          const browser = tabs.get(a)?.linkedBrowser;
-          if (browser)
-            browser.browsingContext.prefersColorSchemeOverride = b
-              ? "dark"
-              : "none";
           break;
         }
         case "download": {
@@ -887,6 +1007,9 @@
       () => {
         live = false;
         clearInterval(settle);
+        clearInterval(checkTheme);
+        schemeMedia.removeEventListener("change", refreshSystem);
+        window.removeEventListener("activate", refreshSystem);
         clearTimeout(edgeTimer);
         port.close();
         store?.close();

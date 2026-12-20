@@ -279,9 +279,7 @@ function getPrefs(p) {
 }
 function theme() {
   const dark =
-    prefs.theme === "dark" ||
-    (prefs.theme === "system" &&
-      matchMedia("(prefers-color-scheme: dark)").matches);
+    prefs.theme === "dark" || (prefs.theme === "system" && env.systemDark);
   body.classList.toggle("dark", dark || env.private);
   body.classList.toggle("private", env.private);
   body.classList.toggle("plain", !prefs.glass);
@@ -520,19 +518,6 @@ function historyEntry(t) {
   ].slice(0, 1800);
   save("history");
 }
-function adaptive(t) {
-  if (!t.ready) return;
-  const on = prefs.dark && !prefs.exceptions.includes(host(t.url));
-  if (!on && !t.adapted) return;
-  t.adapted = on;
-  call("dark", t.view.getWebContentsId(), on)
-    .catch(() => {})
-    .then(() =>
-      setTimeout(() => {
-        if (t === active) edges.request();
-      }, 180),
-    );
-}
 function mount(t) {
   const adopted = t.adopted;
   delete t.adopted;
@@ -540,7 +525,6 @@ function mount(t) {
   t.view = v;
   t.loading = true;
   t.ready = false;
-  t.adapted = false;
   t.error = null;
   const on = (name, fn) =>
     v.addEventListener(name, (e) => {
@@ -555,7 +539,6 @@ function mount(t) {
     if (e.isMainFrame && !e.isInPlace) {
       clearTimeout(t.previewTimer);
       t.error = null;
-      t.adapted = false;
       t.departing = true;
       if (t === active) edges.stop();
       if (!t.restoring || e.url !== t.url) t.preview = null;
@@ -603,7 +586,6 @@ function mount(t) {
     schedulePreview();
     v.setAudioMuted(t.muted);
     if (prefs.pageZoom !== 100) v.setZoomFactor(prefs.pageZoom / 100);
-    adaptive(t);
     if (t === active) stateControls();
   });
   on("did-stop-loading", () => {
@@ -961,7 +943,33 @@ function render() {
   observeGlass();
   sites.layout();
 }
+// Global panels emerge from More. Search, context menus, the sidebar
+// and page tools keep their local anchors and keyboard behavior.
+const docked = new Set([
+  "menu",
+  "share",
+  "downloads",
+  "profiles",
+  "history",
+  "laterList",
+  "bookmarks",
+  "clear",
+  "privacy",
+  "addProfile",
+]);
+function menuOrigin() {
+  const button = $("right").querySelector('[data-do="menu"]')?.parentElement;
+  const rect = button?.getBoundingClientRect();
+  if (!rect?.width) return null;
+  return {
+    button,
+    x: Math.round(rect.left + rect.width / 2),
+    y: Math.round(rect.top + rect.height / 2),
+    top: Math.round(rect.bottom + 12),
+  };
+}
 function dismiss() {
+  const opening = LumeLiquid.cancel();
   if (type === "settings") {
     preferences.leave();
     if (!prefs.startPage && !active.url)
@@ -977,6 +985,7 @@ function dismiss() {
   }
   if (type === "quick") choices = [];
   if (
+    !opening &&
     type !== "settings" &&
     !pop.hidden &&
     !reduced.matches &&
@@ -995,17 +1004,42 @@ function dismiss() {
     });
     body.appendChild(ghost);
     ghost.scrollTop = pop.scrollTop;
+    const retract = docked.has(type) && prefs.glass;
+    if (retract) ghost.classList.add("retract");
     const animation = motion(
       ghost,
-      [
-        { opacity: 1, scale: "1" },
-        { opacity: 0, scale: ".94" },
-      ],
-      125,
+      retract
+        ? [
+            { opacity: 1, transform: "none" },
+            {
+              offset: 0.64,
+              opacity: 0.74,
+              transform: "translateY(-7px) scale(.78,.72)",
+              borderRadius: "34px",
+            },
+            {
+              opacity: 0,
+              transform: "translateY(-27px) scale(.08,.06)",
+              borderRadius: "50%",
+            },
+          ]
+        : [
+            { opacity: 1, scale: "1" },
+            { opacity: 0, scale: ".94" },
+          ],
+      retract ? 175 : 125,
+      retract ? "cubic-bezier(.38,.03,.72,.32)" : easeOut,
     );
-    if (animation) animation.onfinish = () => ghost.remove();
-    else ghost.remove();
+    function remove() {
+      ghost.remove();
+      if (retract) sites.layout();
+    }
+    if (animation) animation.onfinish = animation.oncancel = remove;
+    else remove();
   }
+  $("right")
+    .querySelector('[data-do="menu"]')
+    ?.setAttribute("aria-expanded", "false");
   pop.hidden = true;
   type = "";
   pop.replaceChildren();
@@ -1014,6 +1048,16 @@ function dismiss() {
 }
 function position() {
   if (pop.hidden || type === "settings" || type === "quick") return;
+  const origin = docked.has(type) && menuOrigin();
+  if (origin) {
+    pop.style.left =
+      Math.max(10, Math.min(innerWidth - 10, origin.x + 18) - pop.offsetWidth) +
+      "px";
+    pop.style.top =
+      Math.max(8, Math.min(origin.top, innerHeight - pop.offsetHeight - 10)) +
+      "px";
+    return;
+  }
   const r = anchor?.isConnected
     ? anchor.getBoundingClientRect()
     : anchor?.x != null
@@ -1036,14 +1080,40 @@ function show(key, el, html, cl = "") {
     el = { ...el.getBoundingClientRect().toJSON(), button: el };
   document.querySelectorAll(".exitMenu").forEach((n) => n.remove());
   const fresh = type !== key;
+  const fromDock = docked.has(type);
+  if (fresh) {
+    LumeLiquid.cancel();
+    pop.getAnimations().forEach((a) => a.cancel());
+  }
   type = key;
   anchor = el;
+  $("right")
+    .querySelector('[data-do="menu"]')
+    ?.setAttribute("aria-expanded", String(docked.has(key)));
   pop.className = "glass " + cl;
   pop.hidden = false;
   pop.innerHTML = html;
   pop.scrollTop = 0;
   position();
-  if (fresh) {
+  if (fresh && docked.has(type)) {
+    pop.style.transformOrigin = "right 19px top 19px";
+    if (fromDock) {
+      motion(
+        pop,
+        [
+          { opacity: 0.74, transform: "translateY(-4px)" },
+          { opacity: 1, transform: "none" },
+        ],
+        170,
+      );
+    } else {
+      LumeLiquid.open(pop, menuOrigin(), {
+        dark: body.classList.contains("dark"),
+        glow: prefs.glow,
+        glass: prefs.glass,
+      });
+    }
+  } else if (fresh) {
     const r = pop.getBoundingClientRect();
     const cx =
       type === "suggest" || !el
@@ -1054,7 +1124,6 @@ function show(key, el, html, cl = "") {
           );
     const above = el?.top > r.top + r.height / 2;
     pop.style.transformOrigin = cx + "px " + (above ? "100%" : "0%");
-    pop.getAnimations().forEach((a) => a.cancel());
     motion(
       pop,
       [
@@ -1216,7 +1285,7 @@ function panel(key, el) {
               "Ctrl+Shift+U",
             )
           : "") +
-        toggle("dark", "Moon", "Запрашивать тёмную тему") +
+        toggle("dark", "Moon", "Всегда запрашивать тёмную тему") +
         (prefs.dark
           ? item(
               "exception",
@@ -1998,7 +2067,6 @@ async function act(code, el) {
       return;
     case "toggle":
       prefs[k] = !prefs[k];
-      if (k === "dark") tabs.forEach(adaptive);
       if (k === "restore" && !env.private)
         call("save", "spaces", spaces.serialize(false));
       if (k === "previews") updatePreviews();
@@ -2015,7 +2083,6 @@ async function act(code, el) {
       prefs.exceptions = prefs.exceptions.includes(h)
         ? prefs.exceptions.filter((x) => x !== h)
         : [...prefs.exceptions, h];
-      tabs.filter((x) => host(x.url) === h).forEach(adaptive);
       apply();
       return;
     }
@@ -2450,6 +2517,15 @@ for (const node of [$("row"), $("center")])
 window.addEventListener("beforeunload", snapshot);
 function events(a, ...args) {
   const [x, y] = args;
+  if (a === "nativePanel") {
+    body.classList.toggle("nativePanel", x);
+    return;
+  }
+  if (a === "systemTheme") {
+    env.systemDark = x;
+    theme();
+    return;
+  }
   if (a === "activate") {
     const tab = tabs.find((t) => t.view?.id === x);
     if (tab && tab !== active) select(tab);
@@ -2475,7 +2551,6 @@ function events(a, ...args) {
       if (prefs.previews !== old.previews) updatePreviews();
       if (prefs.pageZoom !== old.pageZoom) applyZoom();
       if (type === "settings") preferences.refresh();
-      tabs.forEach(adaptive);
       remember();
     }
     if (x === "stats") stats = y;
@@ -2550,7 +2625,6 @@ async function boot() {
   delete env.cached;
   call("ready");
 
-  matchMedia("(prefers-color-scheme: dark)").onchange = theme;
   setInterval(() => {
     if (!prefs.sleep) return;
     for (const t of tabs)

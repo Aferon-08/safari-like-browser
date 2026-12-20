@@ -122,6 +122,11 @@ const pages = http.createServer((req, res) => {
         ) +
         "</article>",
     );
+  else if (req.url === "/theme")
+    res.end(`<!doctype html><style>body{background:#be2213}</style>
+      <script>const mode = matchMedia("(prefers-color-scheme:dark)");
+      (mode.onchange = () => document.title = mode.matches ? "Dark site" : "Light site")();
+      </script>`);
   else if (req.url === "/scroll")
     res.end(`<!doctype html><title>Warm region</title>
       <style>html,body{margin:0}section{height:180vh;background:#ef271b}section+section{background:#175add}</style>
@@ -335,6 +340,39 @@ async function check() {
   assert(drag(450, -90) < -40, "toolbar gap should move the window");
   assert.equal(drag(760, 80), 0, "selecting address text moved the window");
   ok("native window dragging leaves the address field interactive");
+
+  const [, width, height, left, top] = geometry().map(Number);
+  const at = (dx, dy) =>
+    "@" + Math.round(left + dx) + "," + Math.round(top + dy);
+  hit("Control_L+l", "!0.3", "#" + origin + "/theme", "Return");
+  await wait(() => selected()?.title === "Light site", "light site");
+  hit(at(width - 29, 27), "!0.85");
+  show("menu");
+  const menuColor = readColor("menu", left + width - 40, top + 130);
+  assert(menuColor < 45, "expected light menu at upper right");
+  hit("Escape", "!0.48");
+  show("dismissed");
+  assert(
+    readColor("dismissed", left + width - 40, top + 130) > 105,
+    "panel did not retract",
+  );
+  ok("More opens at the upper right and retracts without covering the site");
+  hit(
+    "Control_L+comma",
+    "!0.7",
+    at(width / 2 - 360, height / 2 - 110),
+    "!0.45",
+    at(width / 2 + 300, height / 2 - 171),
+  );
+  await wait(
+    () => selected()?.title === "Dark site",
+    "theme switch without a reload",
+  );
+  show("dark-settings");
+  hit(at(width / 2 + 120, height / 2 - 171));
+  await wait(() => selected()?.title === "Light site", "return to light");
+  hit("Escape");
+  ok("a live site follows Lume's manual color scheme in both directions");
   await stop();
   console.log("All checks passed", count);
 }

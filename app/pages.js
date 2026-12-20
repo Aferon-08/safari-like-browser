@@ -52,11 +52,12 @@ const sites = (() => {
     const show =
       id && !active.error && $("reader").hidden && $("overview").hidden;
     const r = stage.getBoundingClientRect();
-    const field = $("field").getBoundingClientRect();
+    const menu = menuOrigin();
     const rect = {
       titleBar: titleBar(),
-      fieldRight: Math.round(field.right),
-      fieldBottom: Math.round(field.bottom),
+      menuX: menu?.x,
+      menuY: menu?.y,
+      panelTop: menu?.top,
       x: Math.round(r.left),
       y: Math.round(r.top),
       width: Math.round(r.width),
@@ -64,6 +65,7 @@ const sites = (() => {
     };
     const overlay =
       !pop.hidden ||
+      !!document.querySelector(".exitMenu.retract") ||
       !$("hover").hidden ||
       !$("find").hidden ||
       body.classList.contains("resizing");

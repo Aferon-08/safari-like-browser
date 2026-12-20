@@ -153,7 +153,9 @@
   :root[lume-glow]
     .translations-panel
     .translations-panel-header-wrapper::before {
-    box-shadow: 0 2px 10px #0b82ff40;
+    box-shadow:
+      0 0 6px #0584ffb0,
+      0 3px 19px #057fff85;
   }
 }
 

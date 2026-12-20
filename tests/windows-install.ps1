@@ -19,7 +19,7 @@ function Install-LumeTestBuild {
     foreach ($file in $exe, $uninstall, $menuLink, $key, $client, $progid) {
         if (!(Test-Path $file)) { throw "Missing $file" }
     }
-    if ((Get-ItemProperty $key).DisplayVersion -ne '2.1.0') { throw 'Incorrect installed version' }
+    if ((Get-ItemProperty $key).DisplayVersion -ne '2.2.0') { throw 'Incorrect installed version' }
     $urls = Get-ItemProperty "$client\Capabilities\URLAssociations"
     if ($urls.http -ne 'LumeURL' -or $urls.https -ne 'LumeURL' -or
         (Get-ItemProperty $registration).Lume -ne 'Software\Clients\StartMenuInternet\Lume\Capabilities' -or
@@ -76,7 +76,7 @@ try {
     Start-Sleep -Seconds 2
     if ((Get-FileHash $state).Hash -ne $legacyHash -or !(Test-Path $newState)) { throw 'Failed profile migration' }
     $stamp = Get-Content (Join-Path $newDir 'lume-build') -Raw
-    if ($stamp -notlike '2.1.0 *' -or ((Test-Path $stale) -and (Get-FileHash $stale).Hash -eq $oldScript)) {
+    if ($stamp -notlike '2.2.0 *' -or ((Test-Path $stale) -and (Get-FileHash $stale).Hash -eq $oldScript)) {
         throw 'Stale browser code after upgrade'
     }
     Write-Host 'PASS Windows Gecko launch, script cache refresh, migration, navigation and JavaScript'
