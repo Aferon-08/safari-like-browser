@@ -123,12 +123,12 @@ const sites = (() => {
   function event(action, id, details) {
     if (action === "adopt") {
       const opener = handles.get(id.opener);
-      if (!opener) return call("pageCommand", id.id, ["remove"]);
-      const target = opener.tab.group;
+      if (!opener && !active) return call("pageCommand", id.id, ["remove"]);
+      const target = opener?.tab.group || group;
       addTab(id.url, id.background || target !== group, {
         group: target,
         adopted: id.id,
-        returnTo: opener.tab.id,
+        returnTo: opener?.tab.id,
       });
       return;
     }

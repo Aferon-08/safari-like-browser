@@ -3,3 +3,5 @@ dist/
 test-output/
 *.log
 app/vendor/
+
+__pycache__/

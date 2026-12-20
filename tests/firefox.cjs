@@ -1,0 +1,279 @@
+// End-to-end tests use the native Firefox window on an isolated Linux X display.
+// No WebDriver, remote debugging endpoint, privileged page API or Google account.
+const fs = require("node:fs"),
+  path = require("node:path"),
+  http = require("node:http");
+const { spawn, execFileSync } = require("node:child_process");
+const assert = require("node:assert/strict");
+const { prepare } = require("../scripts/runtime.cjs");
+const dir = path.resolve("test-output");
+fs.mkdirSync(dir, { recursive: true });
+const root = fs.mkdtempSync(path.join(dir, "gecko-")),
+  profile = path.join(root, "Gecko", "home");
+fs.mkdirSync(profile, { recursive: true });
+const app = path.resolve(process.env.LUME_RUNTIME || "dist/test-firefox");
+const binary = process.env.LUME_RUNTIME
+  ? path.join(app, "firefox")
+  : prepare("linux-x86_64", app);
+const params = [
+  "-app",
+  path.join(app, "browser/application.ini"),
+  "-profile",
+  profile,
+];
+let run,
+  log,
+  count = 0,
+  origin,
+  service,
+  form,
+  agent;
+const sleep = (n) => new Promise((r) => setTimeout(r, n));
+const ok = (title) => console.log("PASS", ++count, title);
+async function wait(fn, label, timeout = 11500) {
+  const start = Date.now();
+  while (Date.now() - start < timeout) {
+    if (run?.exitCode != null) throw Error("Firefox stopped " + run.exitCode);
+    if (fn()) return;
+    await sleep(125);
+  }
+  throw Error("Timeout: " + label);
+}
+function start(...args) {
+  log = fs.openSync(path.join(root, "browser.log"), "a");
+  run = spawn(binary, [...params, "-purgecaches", ...args], {
+    stdio: ["ignore", log, log],
+  });
+}
+function state() {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(profile, "lume.json")));
+  } catch {
+    return {};
+  }
+}
+function selected() {
+  const s = state().session;
+  return s?.items.find((x) => x.id === s.active);
+}
+function windows() {
+  return execFileSync("xwininfo", ["-root", "-tree"], { encoding: "utf8" })
+    .split("\n")
+    .filter((x) => x.includes('"Navigator"') && x.includes("lume"));
+}
+function hit(...keys) {
+  execFileSync("python", [path.resolve("tests/keys.py"), ...keys], {
+    timeout: 15000,
+  });
+}
+function show(n) {
+  execFileSync("import", ["-window", "root", path.join(root, n + ".png")]);
+}
+async function stop() {
+  if (!run || run.exitCode != null) return;
+  hit("Alt_L+F4");
+  const start = Date.now();
+  while (run.exitCode == null && Date.now() - start < 9500) await sleep(150);
+  if (run.exitCode == null) throw Error("Firefox did not close");
+  fs.closeSync(log);
+  run = null;
+}
+function listen(s) {
+  return new Promise((resolve) =>
+    s.listen(0, "127.0.0.1", () =>
+      resolve("http://127.0.0.1:" + s.address().port),
+    ),
+  );
+}
+const identity = http.createServer((req, res) => {
+  let body = "";
+  req.on("data", (x) => (body += x));
+  req.on("end", () => {
+    if (req.url != "/signin") {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
+    form = [req.method, body, req.headers.origin];
+    res.writeHead(303, {
+      Location: origin + "/return",
+      "Set-Cookie": "identity=ok; Path=/; HttpOnly; Max-Age=1800",
+    });
+    res.end();
+  });
+});
+const pages = http.createServer((req, res) => {
+  agent = req.headers["user-agent"];
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  if (req.url === "/return") {
+    res.end(
+      `<title>Callback</title><script>if(opener){opener.postMessage('done',location.origin);setTimeout(()=>close(),200)}</script>`,
+    );
+  } else if (req.url === "/login") {
+    res.end(`<!doctype html><title>${req.headers.cookie?.includes("identity=ok") ? "Session restored" : "Sign in"}</title>
+     <style>body{background:#115162;color:white;font:24px sans-serif}button{position:fixed;inset:0;border:none;background:#115162;color:white;font-size:48px}</style>
+     <form action="${service}/signin" method="POST" target="identity"><input name="state" value="1234"><button>Continue</button></form>
+     <script>addEventListener('message',e=>{if(e.origin===location.origin&&e.data==='done'){document.title="Authenticated";document.querySelector("button").innerText=document.title;localStorage.test="ok";}})</script>`);
+  } else if (req.url === "/two")
+    res.end(
+      "<title>Second page</title><style>body{background:#cd8545;color:white}</style><h1>New page</h1><article>" +
+        "<p>Browser fixture. A small article for checking the selection, navigation, search, zoom and reader controls in this browser.</p>".repeat(
+          35,
+        ) +
+        "</article>",
+    );
+  else if (req.url === "/private")
+    res.end(
+      "<title>" +
+        (req.headers.cookie ? "Unexpected cookie" : "Private window") +
+        "</title>",
+    );
+  else res.end("<title>External page</title><h1>External</h1>");
+});
+async function check() {
+  console.log("Test profile", root);
+  origin = await listen(pages);
+  service = await listen(identity);
+  const initial = {
+    last: "home",
+    profiles: [{ id: "home", name: "Личное" }],
+    home: {
+      bookmarks: [{ title: "Bookmark", url: origin + "/two", fav: true }],
+      prefs: { theme: "light", size: "medium", pageZoom: 100 },
+      session: {
+        groups: ["Личное", "Работа"],
+        active: 1,
+        items: [
+          { id: 1, group: "Личное", url: origin + "/login", title: "Login" },
+          { id: 2, group: "Работа", url: origin + "/two", title: "Work" },
+        ],
+      },
+    },
+  };
+  const legacy = path.join(root, "browser.json");
+  fs.writeFileSync(legacy, JSON.stringify(initial));
+  start();
+  await wait(() => selected()?.title === "Sign in", "migration", 26000);
+  assert.deepEqual(state().bookmarks, initial.home.bookmarks);
+  assert.deepEqual(state().session.groups, initial.home.session.groups);
+  assert.equal(fs.readFileSync(legacy, "utf8"), JSON.stringify(initial));
+  assert.match(agent, /Gecko\/\d+ Lume\//);
+  assert.doesNotMatch(agent, /Electron/);
+  console.log("Runtime UA", agent);
+  ok("Gecko navigation and migration without rewriting the 1.x profile");
+  await sleep(600);
+  show("before");
+  const rect = windows()[0]?.match(/(\d+)x(\d+)\+\d+\+\d+\s+\+(\d+)\+(\d+)/);
+  assert(rect, windows().join());
+  hit(
+    "@" +
+      (Number(rect[3]) + Math.floor(rect[1] * 0.66)) +
+      "," +
+      (Number(rect[4]) + Math.floor(rect[2] * 0.55)),
+  );
+  await wait(() => form, "cross-origin POST");
+  assert.deepEqual(form, ["POST", "state=1234", origin]);
+  ok("cross-origin form body and Origin preserved");
+  await wait(
+    () =>
+      selected()?.title === "Authenticated" &&
+      state().session.items.length === 2,
+    "callback and close",
+  );
+  assert.equal(windows().length, 1);
+  ok(
+    "redirect, opener.postMessage, self-close and return in one native window",
+  );
+  await sleep(750);
+  hit("Control_L+t", "Control_L+t");
+  await wait(
+    () => !selected()?.url && state().session.items.length === 3,
+    "one start page",
+  );
+  assert.equal(state().session.items.filter((t) => !t.url).length, 1);
+  ok("Ctrl+T reuses the same start page");
+  hit("Control_L+1");
+  await wait(() => selected()?.id === 1, "switch to first tab");
+  hit("Control_L+k", "!0.25", "#" + origin + "/two", "Return");
+  await wait(() => selected()?.title === "Second page", "quick search");
+  ok("quick search and real keyboard focus");
+  hit("Control_L+f", "#fixture", "!0.6");
+  show("find");
+  hit("Escape");
+  hit("Control_L+comma", "!0.6");
+  show("settings");
+  hit("Escape");
+  hit("Control_L+w");
+  await wait(
+    () =>
+      !state().session.items.some(
+        (t) => t.group === "Личное" && t.url.endsWith("/two"),
+      ),
+    "close",
+  );
+  hit("Control_L+1");
+  await wait(() => selected()?.id === 1, "return to first");
+  const cache = path.join(profile, "lume-previews.json");
+  await wait(
+    () => fs.existsSync(cache) && JSON.parse(fs.readFileSync(cache))[1]?.data,
+    "protected preview",
+  );
+  assert(!fs.readFileSync(cache, "utf8").includes("data:image"));
+  ok("separate protected previews");
+  await stop();
+  start();
+  await wait(
+    () => selected()?.title === "Session restored",
+    "restart and session cookie",
+    24500,
+  );
+  ok("restored tab with persistent session cookie");
+  const initialWindow = windows()[0].split('"')[0];
+  execFileSync(binary, [...params, "-url", origin + "/external"], {
+    timeout: 9000,
+    stdio: "ignore",
+  });
+  await wait(() => selected()?.title === "External page", "external link");
+  assert.equal(windows().length, 1);
+  assert.equal(windows()[0].split('"')[0], initialWindow);
+  ok("external URL received in the same profile and window");
+  hit("Control_L+Shift_L+n");
+  await wait(() => windows().length === 2, "private window");
+  await sleep(1200);
+  hit("Control_L+l", "#" + origin + "/private", "Return");
+  await wait(
+    () => windows().some((w) => w.includes("Private window")),
+    "cookie isolation",
+    14000,
+  );
+  assert(!JSON.stringify(state()).includes(origin + "/private"));
+  hit("Alt_L+F4");
+  await wait(() => windows().length === 1, "close private window");
+  ok("private window cannot read regular cookies or persist its tabs");
+  await stop();
+  const before = state().session.items.length;
+  start("-url", origin + "/two");
+  await wait(
+    () => selected()?.title === "Second page",
+    "URL at startup",
+    24500,
+  );
+  assert.equal(state().session.items.length, before + 1);
+  assert.equal(windows().length, 1);
+  ok("external URL at startup opens exactly one new foreground tab");
+  await stop();
+  console.log("All checks passed", count);
+}
+check()
+  .catch((e) => {
+    console.error(e);
+    try {
+      show("failed");
+    } catch {}
+    process.exitCode = 1;
+  })
+  .finally(() => {
+    if (run && run.exitCode == null) run.kill("SIGTERM");
+    pages.close();
+    identity.close();
+  });

@@ -2,58 +2,49 @@ const { pipeline } = require("node:stream/promises");
 const fs = require("node:fs"),
   path = require("node:path"),
   crypto = require("node:crypto");
-const { downloadArtifact } = require("@electron/get"),
-  { createPackage } = require("@electron/asar"),
-  { extract } = require("@electron-internal/extract-zip"),
-  { ZipFile } = require("yazl");
-const { flipFuses, FuseVersion, FuseV1Options: F } = require("@electron/fuses");
+
+const { ZipFile } = require("yazl");
 const res = require("resedit");
-const pkg = require("../package.json");
-const dir = path.resolve("dist/Lume"),
-  stage = path.resolve("dist/package"),
-  version = pkg.devDependencies.electron;
+const { execFileSync } = require("node:child_process");
+const { prepare } = require("./runtime.cjs");
 async function build() {
-  const zip = await downloadArtifact({
-    version,
-    artifactName: "electron",
-    platform: "win32",
-    arch: "x64",
-    checksums: require("electron/checksums.json"),
-  });
-  const compressed = crypto
-    .createHash("sha256")
-    .update(fs.readFileSync(zip))
-    .digest("hex");
-  if (compressed !== require("electron/checksums.json")[path.basename(zip)])
-    throw Error("Electron checksum mismatch");
-  for (const p of [stage, dir]) {
-    fs.rmSync(p, { recursive: true, force: true });
-    fs.mkdirSync(p, { recursive: true });
-  }
-  await extract(zip, { dir });
-  fs.cpSync("app", stage + "/app", { recursive: true });
-  const { name, version: appVersion, productName, main } = pkg;
-  fs.writeFileSync(
-    stage + "/package.json",
-    JSON.stringify({ name, productName, version: appVersion, main }),
+  const appVersion = require("../package.json").version;
+  const dir = path.resolve("dist/Lume");
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  prepare("win64", path.join(dir, "engine"));
+  const main = path.join(dir, "Lume.exe");
+  execFileSync(
+    "go",
+    [
+      "build",
+      "-trimpath",
+      "-ldflags=-s -w -H=windowsgui",
+      "-o",
+      main,
+      "launcher/main.go",
+    ],
+    {
+      stdio: "inherit",
+      env: {
+        ...process.env,
+        GOOS: "windows",
+        GOARCH: "amd64",
+        CGO_ENABLED: "0",
+      },
+    },
   );
-  fs.rmSync(dir + "/resources/default_app.asar", { force: true });
-  await createPackage(stage, dir + "/resources/app.asar");
-  const exe = res.NtExecutable.from(fs.readFileSync(dir + "/electron.exe"), {
-    ignoreCert: true,
-  });
+  const exe = res.NtExecutable.from(fs.readFileSync(main));
   const store = res.NtExecutableResource.from(exe);
-  for (const icon of res.Resource.IconGroupEntry.fromEntries(store.entries)) {
-    res.Resource.IconGroupEntry.replaceIconsForResource(
-      store.entries,
-      icon.id,
-      icon.lang,
-      res.Data.IconFile.from(fs.readFileSync("app/assets/logo.ico")).icons.map(
-        (i) => i.data,
-      ),
-    );
-  }
-  const vi = res.Resource.VersionInfo.fromEntries(store.entries)[0];
+  res.Resource.IconGroupEntry.replaceIconsForResource(
+    store.entries,
+    1,
+    1033,
+    res.Data.IconFile.from(fs.readFileSync("app/assets/logo.ico")).icons.map(
+      (i) => i.data,
+    ),
+  );
+  const vi = res.Resource.VersionInfo.createEmpty();
   vi.setFileVersion(...appVersion.split(".").map(Number), 0, 1033);
   vi.setProductVersion(...appVersion.split(".").map(Number), 0, 1033);
   vi.setStringValues(
@@ -70,19 +61,10 @@ async function build() {
   store.outputResource(exe);
   const output = dir + "/Lume.exe";
   fs.writeFileSync(output, Buffer.from(exe.generate()));
-  fs.unlinkSync(dir + "/electron.exe");
-  await flipFuses(output, {
-    version: FuseVersion.V1,
-    [F.RunAsNode]: false,
-    [F.EnableNodeOptionsEnvironmentVariable]: false,
-    [F.EnableNodeCliInspectArguments]: false,
-    [F.OnlyLoadAppFromAsar]: true,
-    [F.EnableCookieEncryption]: true,
-  });
-  for (const f of fs
-    .readdirSync("app/vendor")
-    .filter((x) => x.endsWith(".txt")))
-    fs.copyFileSync("app/vendor/" + f, dir + "/" + f);
+
+  fs.copyFileSync("app/vendor/lucide-LICENSE.txt", dir + "/lucide-LICENSE.txt");
+  fs.copyFileSync("NOTICE.md", dir + "/NOTICE.txt");
+  fs.copyFileSync("MPL-2.0.txt", dir + "/MPL-2.0.txt");
   fs.copyFileSync("README.md", dir + "/README.txt");
   console.log("Windows executable ready", output);
   const target = path.resolve("dist/Lume-Windows-x64.zip");

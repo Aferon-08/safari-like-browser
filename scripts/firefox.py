@@ -1,0 +1,182 @@
+"""Package the Lume frontend as part of the Firefox desktop browser."""
+
+import io
+import json
+import re
+import shutil
+import struct
+import sys
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+APP = ROOT / "app"
+NATIVE = ROOT / "gecko"
+VERSION = json.loads((ROOT / "package.json").read_text())["version"]
+BASE = "chrome/browser/content/browser/"
+
+
+def archive(path):
+    data = path.read_bytes()
+    # Mozilla optimizes startup by putting the ZIP directory first.
+    if data[4:8] == b"PK\x01\x02":
+        length, start = struct.unpack_from("<II", data, len(data) - 10)
+        assert start == 4 and data[-22:-18] == b"PK\x05\x06"
+        data = (
+            data[:-22]
+            + data[4 : 4 + length]
+            + data[-22:-6]
+            + struct.pack("<I", len(data) - 22)
+            + data[-2:]
+        )
+    return zipfile.ZipFile(io.BytesIO(data))
+
+
+def prepare(source, out, dev=False):
+    if not out.exists():
+        shutil.copytree(source, out)
+    br = out / "browser"
+    icons = br / "chrome/icons/default"
+    icons.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(APP / "assets/logo.ico", icons / "main-window.ico")
+    for default in icons.glob("default*.png"):
+        shutil.copyfile(APP / "assets/logo.png", default)
+    ini = (
+        (source / "application.ini")
+        .read_text()
+        .replace("Name=Firefox", "Name=Lume")
+        .replace("RemotingName=firefox", "RemotingName=lume")
+        .replace("Vendor=Mozilla", "Vendor=Lume")
+        .replace("EnableProfileMigrator=1", "EnableProfileMigrator=0")
+        .replace("Enabled=1", "Enabled=0")
+    )
+    (br / "application.ini").write_text(ini)
+    settings = {
+        "browser.preonboarding.enabled": False,
+        "datareporting.policy.dataSubmissionEnabled": False,
+        "termsofuse.bypassNotification": True,
+        "browser.shell.checkDefaultBrowser": False,
+        "browser.aboutwelcome.enabled": False,
+        "browser.startup.homepage": "about:blank",
+        "browser.startup.page": 0,
+        "browser.startup.homepage_override.mstone": "ignore",
+        "browser.startup.blankWindow": False,
+        "browser.startup.preXulSkeletonUI": False,
+        "browser.newtabpage.enabled": False,
+        "browser.link.open_newwindow.restriction": 0,
+        "browser.tabs.warnOnClose": False,
+        "browser.tabs.closeWindowWithLastTab": False,
+        "browser.tabs.inTitlebar": 1,
+        "browser.sessionstore.resume_from_crash": False,
+        "browser.profiles.enabled": False,
+        "browser.tabs.groups.enabled": False,
+        "browser.toolbars.bookmarks.visibility": "never",
+        "browser.bookmarks.restore_default_bookmarks": False,
+        "browser.messaging-system.whatsNewPanel.enabled": False,
+        "browser.privatebrowsing.vpnpromourl": "",
+        "browser.startup.homepage_override.buildID": "ignore",
+        "startup.homepage_welcome_url": "",
+        "startup.homepage_welcome_url.additional": "",
+        "startup.homepage_override_url": "",
+        "browser.newtabpage.activity-stream.asrouter.userprefs.cfr.addons": False,
+        "browser.newtabpage.activity-stream.asrouter.userprefs.cfr.features": False,
+        "toolkit.telemetry.enabled": False,
+        "datareporting.healthreport.uploadEnabled": False,
+        "browser.ssb.enabled": False,
+        "browser.warnOnQuitShortcut": False,
+        "browser.tabs.warnOnCloseOtherTabs": False,
+        "sidebar.revamp": False,
+        "sidebar.verticalTabs": False,
+    }
+    if dev:
+        settings.update(
+            {
+                "toolkit.startup.max_resumed_crashes": -1,
+                "browser.dom.window.dump.enabled": True,
+                "devtools.console.stdout.content": True,
+                "devtools.console.stdout.chrome": True,
+            }
+        )
+    (out / "distribution").mkdir(exist_ok=True)
+    (out / "distribution/policies.json").write_text(
+        json.dumps(
+            {
+                "policies": {
+                    "DisableAppUpdate": True,
+                    "DisableTelemetry": True,
+                    "DisableDefaultBrowserAgent": True,
+                    "DontCheckDefaultBrowser": True,
+                    "OverrideFirstRunPage": "",
+                    "OverridePostUpdatePage": "",
+                }
+            }
+        )
+    )
+    with (
+        archive(source / "browser/omni.ja") as old,
+        zipfile.ZipFile(br / "omni.ja", "w") as new,
+    ):
+        for name in old.namelist():
+            content = old.read(name)
+            if re.fullmatch(
+                r"chrome/browser/content/branding/(icon\d+|about-logo.*)\.png", name
+            ):
+                content = (APP / "assets/logo.png").read_bytes()
+            if name == "chrome/browser/content/branding/about-logo.svg":
+                content = (APP / "assets/logo.svg").read_bytes()
+            if name == BASE + "browser.xhtml":
+                assert b"</html:body>" in content
+                content = content.replace(
+                    b"</html:body>",
+                    b'<html:script src="chrome://browser/content/lume/host.js"></html:script>\n</html:body>',
+                )
+            if name.endswith(("/branding/brand.ftl", "/branding/brand.properties")):
+                content = re.sub(
+                    rb"(?m)(^[-\w]+ *= *)(Mozilla Firefox|Firefox|Mozilla) *$",
+                    rb"\g<1>Lume",
+                    content,
+                )
+            if name == "defaults/preferences/firefox.js":
+                content += (
+                    "".join(
+                        "\npref(" + json.dumps(k) + "," + json.dumps(v) + ");"
+                        for k, v in settings.items()
+                    )
+                    + "\n"
+                ).encode()
+            if name == "actors/AboutReaderChild.sys.mjs":
+                marker = b'case "Reader:ToggleReaderMode":'
+                assert marker in content
+                content = content.replace(
+                    marker,
+                    b"""case "Lume:Article": {
+          const a=await lazy.ReaderMode.parseDocument(this.document);
+          if(!a)return null;
+          return {title:a.title,by:a.byline,text:a.textContent?.slice(0,800000)};
+        }
+        """
+                    + marker,
+                )
+            new.writestr(name, content)
+        for filename in [
+            "index.html",
+            "browser.js",
+            "sidebar.js",
+            "workspaces.js",
+            "settings.js",
+            "edges.js",
+            "pages.js",
+            "glass.js",
+            "style.css",
+            "sidebar.css",
+            "settings.css",
+            "vendor/icons.js",
+        ] + ["assets/" + p.name for p in (APP / "assets").iterdir()]:
+            new.writestr(BASE + "lume/" + filename, (APP / filename).read_bytes())
+        for f in [*NATIVE.glob("*.js"), *NATIVE.glob("*.mjs")]:
+            js = f.read_text().replace("@LUME_VERSION@", VERSION)
+            new.writestr(BASE + "lume/" + f.name, js.encode())
+
+
+if __name__ == "__main__":
+    prepare(Path(sys.argv[1]), Path(sys.argv[2]), "--dev" in sys.argv)

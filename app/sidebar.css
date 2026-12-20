@@ -163,7 +163,7 @@ body[data-layout="vertical"] #lights button {
 .sideTitle {
   height: 28px;
   gap: 5px;
-  -webkit-app-region: no-drag;
+  -moz-window-dragging: no-drag;
 }
 .sideTitle button,
 #sideSearch button {
@@ -624,7 +624,7 @@ button:active:not(:disabled) {
   z-index: -1;
 }
 body[data-layout="vertical"] aside::before {
-  -webkit-app-region: no-drag;
+  -moz-window-dragging: no-drag;
 }
 #selection {
   backdrop-filter: var(--lens, blur(0px)) blur(5px) saturate(1.3);

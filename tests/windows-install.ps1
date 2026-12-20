@@ -19,7 +19,7 @@ function Install-LumeTestBuild {
     foreach ($file in $exe, $uninstall, $menuLink, $key, $client, $progid) {
         if (!(Test-Path $file)) { throw "Missing $file" }
     }
-    if ((Get-ItemProperty $key).DisplayVersion -ne '1.3.0') { throw 'Incorrect installed version' }
+    if ((Get-ItemProperty $key).DisplayVersion -ne '2.0.0') { throw 'Incorrect installed version' }
     $urls = Get-ItemProperty "$client\Capabilities\URLAssociations"
     if ($urls.http -ne 'LumeURL' -or $urls.https -ne 'LumeURL' -or
         (Get-ItemProperty $registration).Lume -ne 'Software\Clients\StartMenuInternet\Lume\Capabilities' -or
@@ -48,40 +48,53 @@ try {
     New-Item $profileDir -ItemType Directory | Out-Null
     $state = Join-Path $profileDir 'browser.json'
     Set-Content -Encoding utf8NoBOM -Path $state -Value '{"last":"home","profiles":[{"id":"home","name":"Test"}],"home":{"session":{"active":1,"items":[{"id":1,"title":"Fixture","url":"http://127.0.0.1:4141/","group":"Test","pinned":false,"muted":false}],"groups":["Test"]}}}'
-    $browser = Start-Process $exe -PassThru
-    for ($i=0; $i -lt 35; $i++) {
+    $legacyHash = (Get-FileHash $state).Hash
+    $newDir = Join-Path $profileDir 'Gecko\home'
+    $newState = Join-Path $newDir 'lume.json'
+    $engine = Join-Path $path 'engine\firefox.exe'
+    Start-Process $exe
+    for ($i=0; $i -lt 60; $i++) {
         Start-Sleep -Seconds 1
-        $browser.Refresh()
-        if ($browser.HasExited) { throw "Lume exited with code $($browser.ExitCode)" }
-        if ($browser.MainWindowTitle -like 'Lume Windows OK*') { break }
+        $browser = Get-Process -Name 'firefox' -ErrorAction SilentlyContinue | Where-Object {
+            $_.Path -eq $engine -and $_.MainWindowHandle -ne [IntPtr]::Zero -and $_.MainWindowTitle -like 'Lume Windows OK*'
+        } | Select-Object -First 1
+        if ($browser) { break }
     }
+    if (!$browser) {
+        Get-Process -Name 'firefox','Lume' -ErrorAction SilentlyContinue | Format-Table Id,Path,MainWindowTitle
+        throw 'No page title from the installed browser'
+    }
+    $window = $browser.MainWindowHandle
     Write-Host "Window title $($browser.MainWindowTitle)"
-    if ($browser.MainWindowTitle -notlike 'Lume Windows OK*') { throw 'No page title from the installed browser' }
-    Write-Host 'PASS native Windows launch, session restore, navigation and JavaScript'
-    Start-Sleep -Seconds 1
+    Start-Sleep -Seconds 2
+    if ((Get-FileHash $state).Hash -ne $legacyHash -or !(Test-Path $newState)) { throw 'Failed profile migration' }
+    Write-Host 'PASS Windows Gecko launch, migration, navigation and JavaScript'
     Start-Process $exe -ArgumentList '--open-url','--','http://127.0.0.1:4141/external.html'
-    for ($i=0; $i -lt 15; $i++) {
+    for ($i=0; $i -lt 25; $i++) {
         Start-Sleep -Seconds 1
         $browser.Refresh()
         if ($browser.MainWindowTitle -like 'External Lume OK*') { break }
     }
-    if ($browser.MainWindowTitle -notlike 'External Lume OK*') { throw 'No external navigation in original window' }
-    Write-Host 'PASS HTTP activation in the existing window'
-    if (!$browser.CloseMainWindow() -or !$browser.WaitForExit(15000)) { throw 'Could not close Lume' }
-    $images = @(Get-ChildItem -File -Recurse (Join-Path $profileDir 'Previews'))
-    if ($images.Count -lt 1) { throw 'Missing tab preview after closing' }
-    foreach ($entry in $images) {
-        $bytes = [IO.File]::ReadAllBytes($entry.FullName)
-        if ($bytes.Length -lt 50 -or [Text.Encoding]::ASCII.GetString($bytes).Contains("data:image/jpeg")) { throw 'Invalid preview cache file' }
+    if ($browser.MainWindowTitle -notlike 'External Lume OK*' -or $window -ne $browser.MainWindowHandle) {
+        throw "No external navigation in original window, got $($browser.MainWindowTitle)"
     }
-    Write-Host "PASS $($images.Count) protected tab previews in profile"
-    if ((Get-Content $state -Raw | ConvertFrom-Json).home.history.title -notcontains 'Lume Windows OK') { throw 'Visit not saved' }
+    Start-Sleep -Seconds 2
+    $session = (Get-Content $newState -Raw | ConvertFrom-Json).session
+    $current = $session.items | Where-Object { $_.id -eq $session.active }
+    if ($session.items.Count -ne 2 -or $current.url -ne 'http://127.0.0.1:4141/external.html') { throw 'Incorrect active tab' }
+    Write-Host 'PASS HTTP activation in the existing window'
+    if (!$browser.CloseMainWindow() -or !$browser.WaitForExit(20000)) { throw 'Could not close Lume' }
+    Start-Sleep -Seconds 2
+    $cache = Get-Content (Join-Path $newDir 'lume-previews.json') -Raw
+    if (($cache | ConvertFrom-Json).'1'.data.Length -lt 50 -or $cache.Contains('data:image')) { throw 'Invalid preview cache' }
+    Write-Host 'PASS protected tab preview in profile'
+    if ((Get-Content $newState -Raw | ConvertFrom-Json).history.title -notcontains 'Lume Windows OK') { throw 'Visit not saved' }
 } finally {
     Stop-Process -Id $server.Id -ErrorAction SilentlyContinue
 }
-$before = (Get-FileHash $state).Hash
+$before = (Get-FileHash $newState).Hash
 Install-LumeTestBuild
-if ((Get-FileHash $state).Hash -ne $before) { throw 'Reinstall changed profile' }
+if ((Get-FileHash $newState).Hash -ne $before -or (Get-FileHash $state).Hash -ne $legacyHash) { throw 'Reinstall changed profile' }
 Write-Host 'PASS reinstall preserved the profile'
 Set-Content (Join-Path $path 'unrelated.txt') 'unrelated file'
 $un = Start-Process -FilePath $uninstall -ArgumentList '/S' -Wait -PassThru
@@ -89,7 +102,7 @@ if ($un.ExitCode -ne 0) { throw "Uninstall failed ($($un.ExitCode))" }
 foreach ($file in $exe, $uninstall, $menuLink, $key, $client, $progid) {
     if (Test-Path $file) { throw "Not removed: $file" }
 }
-if ((Get-FileHash $state).Hash -ne $before -or !(Test-Path (Join-Path $path 'unrelated.txt'))) {
+if ((Get-FileHash $newState).Hash -ne $before -or (Get-FileHash $state).Hash -ne $legacyHash -or !(Test-Path (Join-Path $path 'unrelated.txt'))) {
     throw 'Unexpected deletion during uninstall'
 }
 if ((Get-ItemProperty $registration).Lume) { throw 'Stale browser registration' }

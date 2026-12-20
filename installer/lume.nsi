@@ -32,7 +32,7 @@ VIAddVersionKey /LANG=1049 "LegalCopyright" "Lume contributors"
 !define MUI_ABORTWARNING
 
 !define MUI_WELCOMEPAGE_TITLE "Установка Lume ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "Браузер с вертикальными вкладками и эффектом жидкого стекла.$\r$\n$\r$\nLume будет установлен для текущего пользователя в папку$\r$\n$INSTDIR$\r$\n$\r$\nЗакройте открытые окна Lume перед обновлением. Закладки и настройки сохранятся."
+!define MUI_WELCOMEPAGE_TEXT "Браузер с вертикальными вкладками и эффектом жидкого стекла.$\r$\n$\r$\nLume будет установлен для текущего пользователя в папку$\r$\n$INSTDIR$\r$\n$\r$\nЗакройте открытые окна Lume перед обновлением. Закладки и настройки сохранятся. После перехода с версии 1.x потребуется снова войти на сайты."
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TITLE "Lume установлен"
@@ -67,8 +67,14 @@ Function DesktopShortcut
 FunctionEnd
 
 !macro CheckClosed
-  IfFileExists "$INSTDIR\Lume.exe" 0 ready
   retry:
+  IfFileExists "$INSTDIR\engine\firefox.exe" 0 launcher
+  ClearErrors
+  FileOpen $0 "$INSTDIR\engine\firefox.exe" a
+  IfErrors locked
+  FileClose $0
+  launcher:
+  IfFileExists "$INSTDIR\Lume.exe" 0 ready
   ClearErrors
   FileOpen $0 "$INSTDIR\Lume.exe" a
   IfErrors locked
@@ -83,6 +89,12 @@ FunctionEnd
 Section "Lume"
   !insertmacro CheckClosed
   !include "..\dist\payload.nsh"
+  ; Only remove the previous engine from an installed 1.x instance.
+  ReadRegStr $0 HKCU "${REGKEY}" "InstallLocation"
+  ${If} $0 == "$INSTDIR"
+  ${AndIf} ${FileExists} "$INSTDIR\resources\app.asar"
+    !include "remove-1.x.nsh"
+  ${EndIf}
   SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$SMPROGRAMS\Lume.lnk" "$INSTDIR\Lume.exe"

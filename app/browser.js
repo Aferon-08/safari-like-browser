@@ -568,7 +568,7 @@ function mount(t) {
     }
   });
   function locationChanged(e) {
-    if (http(e.url) || e.url === "about:blank") {
+    if (e.url) {
       if (t.url !== e.url) {
         t.preview = null;
         t.capture = null;
@@ -879,7 +879,7 @@ function start() {
         "</strong><span>" +
         (prefs.block
           ? count
-            ? "Запросы к известным трекерам, которые заблокировал Lume."
+            ? "Посещения страниц, на которых Lume заблокировал трекеры."
             : "Защита включена. Пока не обнаружено запросов к известным трекерам."
           : "Блокировка трекеров выключена.") +
         "</span>" +
@@ -1204,7 +1204,7 @@ function panel(key, el) {
         button("plus", "Plus", "Увеличить") +
         "</div>" +
         item("reader", "BookOpenText", "Режим чтения", "F9") +
-        toggle("dark", "Moon", "Затемнять светлые сайты") +
+        toggle("dark", "Moon", "Запрашивать тёмную тему") +
         (prefs.dark
           ? item(
               "exception",
@@ -1339,7 +1339,7 @@ function panel(key, el) {
           "ShieldHalf",
           "Отправлять сигнал Global Privacy Control",
         ) +
-        sub("Заблокированные запросы") +
+        sub("Посещения с блокировкой трекеров") +
         (Object.keys(stats).length
           ? Object.entries(stats)
               .sort((a, b) => b[1] - a[1])
@@ -1353,7 +1353,7 @@ function panel(key, el) {
                   "</strong></p>",
               )
               .join("")
-          : empty("Заблокированных запросов пока нет")) +
+          : empty("Блокировок пока нет")) +
         line +
         item("revoke", "LockKeyhole", "Сбросить разрешения сайтов") +
         item("clear", "Eraser", "Очистить данные браузера…");
@@ -1758,6 +1758,11 @@ async function act(code, el) {
     v = currentView(),
     t = active;
   const byId = (id) => tabs.find((x) => x.id === Number(id));
+  if (
+    env.private &&
+    ["clear", "clearCache", "revoke", "confirmClear"].includes(a)
+  )
+    return toast("Для очистки профиля откройте обычное окно");
   const tab = byId(el?.closest?.("[data-tab]")?.dataset.tab) || t;
   const list = current();
   const idx = Number(el?.dataset?.index);
@@ -1811,6 +1816,7 @@ async function act(code, el) {
       else if (!$("find").hidden) closeFind();
       else if (t.loading) v?.stop();
       break;
+    case "licenses":
     case "min":
     case "max":
     case "quit":
@@ -2137,8 +2143,10 @@ async function act(code, el) {
       fillList();
       return;
     case "revoke":
-      call("revoke");
-      toast("Разрешения сброшены");
+      await call("revoke").then(
+        () => toast("Разрешения сброшены"),
+        () => toast("Не удалось сбросить разрешения"),
+      );
       return;
     case "confirmClear":
       updatePreviews(false);
@@ -2147,9 +2155,11 @@ async function act(code, el) {
       stats = {};
       save("history");
       save("stats");
-      await call("clear");
+      await call("clear").then(
+        () => toast("Данные сайтов и история очищены"),
+        () => toast("Не все данные сайтов удалось удалить"),
+      );
       render();
-      toast("Данные сайтов и история очищены");
       break;
     case "pause":
     case "resume":
@@ -2419,16 +2429,16 @@ for (const node of [$("row"), $("center")])
 window.addEventListener("beforeunload", snapshot);
 function events(a, ...args) {
   const [x, y] = args;
+  if (a === "activate") {
+    const tab = tabs.find((t) => t.view?.id === x);
+    if (tab && tab !== active) select(tab);
+    return;
+  }
   if (a === "external") return external(x);
   if (a === "clearPreviews") {
     for (const t of tabs) clearTimeout(t.previewTimer);
     updatePreviews(false);
     renderTabs();
-    return;
-  }
-  if (a === "closing") {
-    snapshot();
-    rememberPreview(active).finally(() => call("finishClose"));
     return;
   }
   if (["site", "siteClosed", "adopt", "dirty"].includes(a))

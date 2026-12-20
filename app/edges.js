@@ -24,11 +24,11 @@ const edges = (() => {
     const img = ctx.createImageData(node.width, node.height);
     let sum = 0;
     for (let i = 0; i < data.length; i += 4) {
-      img.data[i] = data[i + 2];
+      img.data[i] = data[i];
       img.data[i + 1] = data[i + 1];
-      img.data[i + 2] = data[i];
+      img.data[i + 2] = data[i + 2];
       img.data[i + 3] = 255;
-      sum += data[i + 2] * 0.21 + data[i + 1] * 0.72 + data[i] * 0.07;
+      sum += data[i] * 0.21 + data[i + 1] * 0.72 + data[i + 2] * 0.07;
     }
     // Blur before scaling. Two small separable kernels avoid a full-size
     // filter pass on every frame, especially when compositing in software.
@@ -139,7 +139,7 @@ const edges = (() => {
         view.clientHeight,
         vertical,
       ]);
-      // On fast switches Chromium can expose the guest before its first
+      // On fast switches Firefox can expose the tab before its first
       // compositor frame exists. Retry only the missing initial strips.
       if (id === epoch && view && view === active?.view) {
         if ((!data?.[0] || (vertical && !data?.[1])) && retries < 3) {

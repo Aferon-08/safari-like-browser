@@ -1,38 +1,21 @@
 {
   "name": "lume-browser",
   "productName": "Lume",
-  "version": "1.3.0",
-  "description": "Lume — настольный браузер с вертикальными вкладками",
+  "version": "2.0.0",
+  "description": "Lume — браузер для Windows с вертикальными вкладками на основе Firefox",
   "private": true,
-  "main": "app/main.cjs",
   "scripts": {
-    "start": "electron .",
-    "test": "node tests/browser.cjs",
-    "build": "node scripts/build.cjs",
-    "prestart": "node scripts/assets.cjs",
-    "pretest": "node scripts/assets.cjs",
-    "prebuild": "node scripts/assets.cjs",
-    "bench": "node tests/bench.cjs",
-    "prebench": "node scripts/assets.cjs",
-    "test:packaged": "node tests/browser.cjs dist/Lume/resources/app.asar",
+    "assets": "node scripts/assets.cjs",
+    "build": "npm run assets && node scripts/build.cjs",
     "installer": "node scripts/installer.cjs",
-    "test:panels": "node tests/panels.cjs",
-    "pretest:panels": "node scripts/assets.cjs",
-    "bench:panels": "node tests/panels.cjs --bench",
-    "prebench:panels": "node scripts/assets.cjs"
+    "test": "npm run assets && node tests/firefox.cjs",
+    "start": "npm run assets && node scripts/start.cjs"
   },
   "devDependencies": {
-    "@electron-internal/extract-zip": "1.0.11",
-    "@electron/asar": "4.3.4",
-    "@electron/fuses": "2.1.3",
-    "@electron/get": "5.1.1",
-    "@mozilla/readability": "0.6.0",
-    "darkreader": "4.9.135",
-    "electron": "45.8.2",
     "lucide": "1.94.0",
-    "playwright": "1.66.1",
     "prettier": "3.10.3",
     "resedit": "3.1.1",
-    "yazl": "3.3.1"
+    "yazl": "3.3.1",
+    "7zip-bin": "5.2.0"
   }
 }

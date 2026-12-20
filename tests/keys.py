@@ -1,0 +1,42 @@
+import sys
+import time
+
+from Xlib import XK, X, display
+from Xlib.ext import xtest
+
+d = display.Display()
+
+
+def press(name, down=True):
+    key = d.keysym_to_keycode(XK.string_to_keysym(name))
+    if not key:
+        raise Exception(name)
+    xtest.fake_input(d, X.KeyPress if down else X.KeyRelease, key)
+
+
+for arg in sys.argv[1:]:
+    if arg.startswith("@"):
+        x, y = map(int, arg[1:].split(","))
+        xtest.fake_input(d, X.MotionNotify, x=x, y=y)
+        xtest.fake_input(d, X.ButtonPress, 1)
+        xtest.fake_input(d, X.ButtonRelease, 1)
+    elif arg.startswith("#"):
+        for c in arg[1:]:
+            if c == ":":
+                press("Shift_L")
+            k = {".": "period", "/": "slash", ":": "semicolon", "-": "minus"}.get(c, c)
+            press(k)
+            press(k, False)
+            if c == ":":
+                press("Shift_L", False)
+            d.sync()
+            time.sleep(0.025)
+    elif arg.startswith("!"):
+        time.sleep(float(arg[1:]))
+    else:
+        for k in arg.split("+"):
+            press(k)
+        for k in arg.split("+")[::-1]:
+            press(k, False)
+    d.sync()
+    time.sleep(0.2)

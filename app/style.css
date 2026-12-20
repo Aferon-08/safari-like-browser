@@ -66,7 +66,7 @@ input {
   min-width: 0;
 }
 button {
-  -webkit-app-region: no-drag;
+  -moz-window-dragging: no-drag;
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -206,7 +206,7 @@ body:not([data-layout="vertical"]) aside,
   );
 }
 #lights {
-  -webkit-app-region: no-drag;
+  -moz-window-dragging: no-drag;
   position: fixed;
   display: flex;
   gap: 8px;
@@ -373,7 +373,7 @@ header {
   gap: 12px;
   flex-shrink: 0;
   position: relative;
-  -webkit-app-region: drag;
+  -moz-window-dragging: drag;
 }
 body:not([data-layout="vertical"]) header {
   padding-left: 86px;
@@ -422,7 +422,7 @@ body:not([data-layout="vertical"]) header {
     inset 0.65px 0 0.7px #ffffff5c,
     inset -0.5px -0.7px 0.8px #ffffff33;
   backdrop-filter: var(--lens, blur(0px)) blur(var(--blur, 9px)) saturate(150%);
-  -webkit-app-region: no-drag;
+  -moz-window-dragging: no-drag;
 }
 body.plain .glass {
   backdrop-filter: none !important;
@@ -548,7 +548,7 @@ body.plain.start :is(header, aside, #row, #favbar) {
   height: 32px;
   justify-content: center;
   font-size: 12px;
-  -webkit-app-region: no-drag;
+  -moz-window-dragging: no-drag;
 }
 #row .tabTitle {
   flex: initial;
