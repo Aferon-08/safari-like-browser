@@ -15,6 +15,12 @@ def press(name, down=True):
 
 
 for arg in sys.argv[1:]:
+    shift_click = arg.startswith("Shift+@")
+    if shift_click:
+        arg = arg[6:]
+        press("Shift_L")
+        d.sync()
+        time.sleep(0.12)
     if arg.startswith("@"):
         x, y, *end = map(int, arg[1:].split(","))
         xtest.fake_input(d, X.MotionNotify, x=x, y=y)
@@ -32,6 +38,16 @@ for arg in sys.argv[1:]:
                 d.sync()
                 time.sleep(0.04)
         xtest.fake_input(d, X.ButtonRelease, 1)
+        if shift_click:
+            d.sync()
+            time.sleep(0.12)
+            press("Shift_L", False)
+    elif arg == "wheelDown":
+        for _ in range(3):
+            xtest.fake_input(d, X.ButtonPress, 5)
+            xtest.fake_input(d, X.ButtonRelease, 5)
+            d.sync()
+            time.sleep(0.08)
     elif arg.startswith("#"):
         for c in arg[1:]:
             if c == ":":

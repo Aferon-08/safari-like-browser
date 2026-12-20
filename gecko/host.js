@@ -219,10 +219,11 @@
       if (![rect.x, rect.y, rect.width, rect.height].every(Number.isFinite))
         return;
       const tab = tabs.get(id);
+      if (peek.active && (onTop || tab !== shown)) peek.finish();
       overlay = onTop;
       shown = tab || null;
       if (tab && !tab.closing) {
-        if (gBrowser.selectedTab !== tab)
+        if (!peek.active && gBrowser.selectedTab !== tab)
           guarded(() => (gBrowser.selectedTab = tab));
       } else {
         if (!home || home.closing || !home.isConnected) home = blank();
@@ -264,6 +265,18 @@
         emit(tab, "did-stop-loading");
       }
     }
+    const peek = createLumePeek({
+      pane,
+      html,
+      valid,
+      guarded,
+      adopt,
+      applyScheme,
+      log,
+      source: () => (ready && !overlay ? shown : null),
+      prefs: () => appearance,
+    });
+    window.lumePreviewLink = peek.open;
     gBrowser.tabContainer.addEventListener("TabOpen", (e) => {
       const tab = e.target;
       if (mutating || !ready) return;
@@ -283,7 +296,9 @@
     });
     gBrowser.tabContainer.addEventListener("TabSelect", (e) => {
       const tab = e.target;
-      if (mutating || !ready || tab === shown || tab === home) return;
+      if (mutating || !ready || peek.owns(tab)) return;
+      if (peek.active) peek.finish();
+      if (tab === shown || tab === home) return;
       setTimeout(() => {
         if (
           !live ||
@@ -300,6 +315,7 @@
     gBrowser.tabContainer.addEventListener("TabClose", (e) => {
       const tab = e.target,
         id = ids.get(tab);
+      peek.closing(tab);
       if (tab === home) home = null;
       if (!tabs.delete(id)) return;
       ids.delete(tab);
@@ -337,6 +353,7 @@
       },
       onLocationChange(b, p, _r, uri, flags) {
         if (!p?.isTopLevel || !uri) return;
+        peek.location(b);
         if (ready && home?.linkedBrowser === b && valid(uri.spec)) {
           const newTab = home;
           home = null;
@@ -356,6 +373,7 @@
       },
       onStateChange(b, p, req, flags) {
         if (!p?.isTopLevel || !(flags & W.STATE_IS_NETWORK)) return;
+        if (flags & W.STATE_STOP) peek.loaded(b);
         const tab = tabs.get(tabId(b));
         if (!tab) return;
         if (flags & W.STATE_START) {
@@ -382,7 +400,7 @@
     // Keep sampling through inertial scrolling. Coalesce wheel events and
     // let the renderer discard stale frames when focus changes mid-capture.
     function edgeBurst() {
-      if (!shown || overlay || document.hidden) return;
+      if (!shown || overlay || document.hidden || peek.active) return;
       sampleUntil = performance.now() + 360;
       if (edgeTimer) return;
       function tick() {
@@ -566,6 +584,11 @@
         document.querySelector("panel[panelopen=true]")
       )
         return;
+      if (peek.key(e)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
       const k = e.code.replace(/^(Key|Digit)/, "");
       const a =
         e.ctrlKey && e.altKey
@@ -626,6 +649,7 @@
                   Escape: "escape",
                 }[k];
       if (!a) return;
+      if (peek.active) peek.finish();
       if (a !== "escape" || overlay || !shown) {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -756,6 +780,11 @@
     }
     function panelTheme(prefs = {}) {
       appearance = prefs;
+      const automatic = prefs.linkPreview !== false && !prefs.newBackground;
+      if (
+        Services.prefs.getBoolPref("browser.lume.preview", true) !== automatic
+      )
+        Services.prefs.setBoolPref("browser.lume.preview", automatic);
       const root = document.documentElement;
       root.setAttribute("lume-theme", resolvedDark() ? "dark" : "light");
       root.toggleAttribute("lume-glow", prefs.glow !== false);
@@ -895,6 +924,20 @@
           layout(a, b, c);
           break;
         case "pageCommand":
+          if (
+            peek.active &&
+            tabs.get(a) === shown &&
+            [
+              "loadURL",
+              "goBack",
+              "goForward",
+              "reload",
+              "focus",
+              "remove",
+              "stop",
+            ].includes(b[0])
+          )
+            peek.finish();
           return command(a, ...b);
         case "focusUI":
           shell.focus();

@@ -146,10 +146,31 @@ function transfer(req, res) {
     stopped++;
   });
 }
+let previewLoads = 0;
 const pages = http.createServer((req, res) => {
   if (["/test.zip", "/notes.txt"].includes(req.url)) return transfer(req, res);
   agent = req.headers["user-agent"];
   res.setHeader("Content-Type", "text/html; charset=utf-8");
+  if (req.url === "/links") {
+    return res.end(`<!doctype html><title>Source links</title>
+      <style>a{position:fixed;inset:0 0 50%}a+a{inset:50% 0 0}</style>
+      <a href="/two">Same site</a>
+      <a target="_blank" href="${origin.replace("127.0.0.1", "localhost")}/article">External story</a>`);
+  }
+  if (req.url === "/article") {
+    previewLoads++;
+    res.setHeader("Cache-Control", "no-store");
+    return setTimeout(
+      () =>
+        res.end(`<!doctype html><title>Floating article</title>
+      <style>body{height:280vh}input{position:fixed;inset:10%;width:80%;height:80%}</style>
+      <input oninput="document.title='Note '+this.value">
+      <script>const update=()=>document.title=(scrollY>0?"Scrolled ":"At top ")+document.querySelector("input").value;
+       addEventListener("scroll",update);
+       addEventListener("resize",()=>{if(document.querySelector("input").value)update()})</script>`),
+      650,
+    );
+  }
   if (req.url === "/return") {
     res.end(
       `<title>Callback</title><script>if(opener){opener.postMessage('done',location.origin);setTimeout(()=>close(),200)}</script>`,
@@ -202,7 +223,13 @@ async function check() {
         groups: ["Личное", "Работа"],
         active: 1,
         items: [
-          { id: 1, group: "Личное", url: origin + "/login", title: "Login" },
+          {
+            id: 1,
+            group: "Личное",
+            url: origin + "/login",
+            title: "Login",
+            pinned: true,
+          },
           { id: 2, group: "Работа", url: origin + "/two", title: "Work" },
         ],
       },
@@ -288,6 +315,8 @@ async function check() {
     24500,
   );
   ok("restored tab with persistent session cookie");
+  // Gecko may render the restored page before registering its remote endpoint.
+  await sleep(1200);
   const initialWindow = windows()[0].split('"')[0];
   execFileSync(binary, [...params, "-url", origin + "/external"], {
     timeout: 9000,
@@ -467,6 +496,96 @@ async function check() {
   await wait(() => !fs.existsSync(notes), "confirmed deletion");
   ok("completed file remains on disk until explicit confirmation");
   hit("Escape", "!0.55");
+  await stop();
+  start();
+  await wait(
+    () => windows().some((w) => w.includes("Transfers")),
+    "window after pinned session restore",
+    25000,
+  );
+  await sleep(650);
+  const [, w, h, x0, y0] = geometry().map(Number);
+  const click = (x, y) => "@" + Math.round(x + x0) + "," + Math.round(y + y0);
+  const showing = (title) => windows().some((win) => win.includes(title));
+  hit(
+    "Control_L+1",
+    "!0.8",
+    "Control_L+l",
+    "!0.3",
+    "#" + origin + "/links",
+    "Return",
+  );
+  await wait(() => selected()?.title === "Source links", "leave pinned URL");
+  assert.equal(selected().pinURL, origin + "/login");
+  const countBefore = state().session.items.length;
+  const external = click(w * 0.65, h * 0.8);
+  hit(external);
+  await wait(() => showing("Floating article"), "open live external preview");
+  await sleep(950);
+  assert.equal(state().session.items.length, countBefore);
+  assert.equal(selected().title, "Source links");
+  assert.equal(previewLoads, 1);
+  show("floating");
+  hit("Escape", "!0.65");
+  await wait(() => showing("Source links"), "dismiss preview");
+  assert.equal(state().session.items.length, countBefore);
+  ok("external preview and Escape leave the original tab and tab count intact");
+  const local = click(w * 0.66, h * 0.3);
+  hit("Shift+" + local);
+  await wait(() => showing("Second page"), "manual same-site preview");
+  await sleep(850);
+  assert.equal(selected().title, "Source links");
+  hit("Escape", "!0.72", local);
+  await wait(
+    () => selected()?.title === "Second page",
+    "normal same-site navigation",
+  );
+  assert.equal(selected().pinURL, origin + "/login");
+  ok("Shift+click previews while normal site links stay in the pinned tab");
+  await stop();
+  start();
+  await wait(
+    () => showing("Second page"),
+    "reopen pinned tab away from destination",
+    25000,
+  );
+  await sleep(950);
+  const bounds = geometry().map(Number);
+  hit("@" + (bounds[3] + 232) + "," + (bounds[4] + 138));
+  await wait(
+    () => selected()?.url === origin + "/login",
+    "return to saved pin across restart",
+  );
+  assert.equal(selected().id, 1);
+  assert.equal(state().session.items.length, countBefore);
+  ok("legacy pin retains the original target across navigation and restart");
+  hit("Control_L+l", "!0.4", "#" + origin + "/links", "Return");
+  await wait(() => selected()?.title === "Source links", "revisit links");
+  hit(external);
+  await wait(() => showing("Floating article"), "open for expansion");
+  await sleep(920);
+  hit(click(w * 0.62, h * 0.52), "#lume");
+  await wait(() => showing("Note lume"), "type inside the preview");
+  hit("Escape", "!0.62");
+  await wait(() => showing("Source links"), "second dismissal");
+  hit(external);
+  await wait(() => showing("Floating article"), "preview again");
+  await sleep(950);
+  hit(
+    click(w * 0.62, h * 0.52),
+    "#kept",
+    click(w * 0.63, h * 0.21),
+    "wheelDown",
+  );
+  await wait(() => showing("Scrolled kept"), "scroll the preview");
+  hit("Control_L+Return");
+  await wait(
+    () => selected()?.title === "Scrolled kept",
+    "expand same live document",
+  );
+  assert.equal(previewLoads, 3);
+  assert.equal(state().session.items.length, countBefore + 1);
+  ok("expanding preserves input and scroll without another GET");
   await stop();
   console.log("All checks passed", count);
 }

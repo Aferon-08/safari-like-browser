@@ -920,3 +920,81 @@ body[data-layout="vertical"]:has(#list:not([hidden]):not(.full))
   height: 44px;
   border-radius: 14px;
 }
+
+/* Depth comes from focus and light. Keep the hit target fixed. */
+#list .tab button.returnPin,
+#field > button.returnPin {
+  --gold: #a06300;
+  --halo: transparent;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  color: var(--gold);
+  background: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--halo) 32%, transparent),
+    transparent 74%
+  );
+  filter: brightness(0.36) blur(3px) drop-shadow(0 0 0 transparent);
+  transition:
+    opacity 480ms ease-in-out,
+    filter 490ms ease-in-out,
+    visibility 0s linear 490ms;
+  border-radius: 50%;
+  padding: 0;
+  min-width: 22px;
+  width: 22px;
+  height: 22px;
+}
+#list .tab button.returnPin {
+  position: absolute;
+  right: 25px;
+  left: auto;
+  top: 4px;
+}
+#list .tab button.returnPin.surfaced,
+#field > button.returnPin.surfaced {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  filter: brightness(1) blur(0) drop-shadow(0 0 4px var(--halo));
+  transition-delay: 0ms;
+}
+body.glow :is(#list .tab, #field) button.returnPin {
+  --halo: #ffb400d9;
+}
+body.dark :is(#list .tab, #field) button.returnPin {
+  --gold: #ffda58;
+}
+:is(#list .tab, #field) button.returnPin svg {
+  stroke-width: 2.4;
+}
+#list .tab button.returnPin.surfaced:hover,
+#field > button.returnPin.surfaced:hover {
+  background: #ffb50033;
+}
+body.wide #list .tab.pinned:has(.surfaced) {
+  padding-right: 51px;
+}
+body.wide #list .pinned:has(.surfaced) > svg {
+  position: absolute;
+  right: 9px;
+}
+body:not(.wide) #list .tab button.returnPin {
+  right: -2px;
+  top: -1px;
+  min-width: 17px;
+  width: 17px;
+  height: 17px;
+  background: var(--paper);
+}
+#field > button.returnPin:not(.surfaced) {
+  position: absolute;
+  right: 36px;
+}
+@media (prefers-reduced-motion: reduce) {
+  #list .tab button.returnPin,
+  #field > button.returnPin {
+    transition: none;
+  }
+}

@@ -179,11 +179,12 @@ function snapshot() {
   if (!prefs?.restore || env.private) return;
   const items = tabs
     .filter((t) => !t.url || http(t.url))
-    .map(({ title, url, id, pinned, group, muted }) => ({
+    .map(({ title, url, id, pinned, pinURL, group, muted }) => ({
       title,
       url,
       id,
       pinned,
+      pinURL,
       group,
       muted,
     }));
@@ -230,6 +231,7 @@ function getPrefs(p) {
     theme: "system",
     layout: "vertical",
     previews: true,
+    linkPreview: true,
     savePreviews: true,
     startPage: true,
     hoverCards: true,
@@ -322,6 +324,57 @@ function apply(switchKey) {
     panel(type, anchor);
     pop.scrollTop = top;
   }
+}
+// Pinned destinations belong to the tab, including across history changes,
+// workspace moves, drag-to-pin, undo and a browser restart.
+function setPinned(t, pinned) {
+  if (pinned && !t.pinned) t.pinURL = t.url;
+  if (!pinned) delete t.pinURL;
+  t.pinned = pinned;
+}
+function awayFromPin(t) {
+  return (
+    t.pinned && !t.returning && t.pinURL !== undefined && t.pinURL !== t.url
+  );
+}
+function pinControl() {
+  return button(
+    "returnPin",
+    "RotateCcw",
+    "Вернуться к закреплённой странице",
+    "returnPin",
+    15,
+  );
+}
+function updatePinControl(control, t) {
+  const show = awayFromPin(t);
+  control.disabled = !show;
+  control.classList.toggle("surfaced", show);
+}
+function goToPin(t) {
+  if (!awayFromPin(t)) return;
+  if (t.pinURL === "") {
+    const home = current().find((x) => !x.url);
+    if (home) return select(home);
+    release(t);
+    Object.assign(t, {
+      title: "Начальная страница",
+      url: "",
+      icon: null,
+      loading: false,
+      error: null,
+      preview: null,
+    });
+    return select(t);
+  }
+  t.returning = true;
+  if (t !== active) {
+    // An unloaded tab should start directly at its pinned destination.
+    if (!t.view) t.url = t.pinURL;
+    select(t);
+  }
+  if (t.url !== t.pinURL) navigate(t.pinURL, t);
+  renderTabs();
 }
 function addTab(url = "", inBackground = false, props = {}) {
   if (!url) {
@@ -432,6 +485,7 @@ function closeTab(t, record = true) {
         title: t.title,
         group: t.group,
         pinned: t.pinned,
+        pinURL: t.pinURL,
         muted: t.muted,
       },
       ...closed,
@@ -589,6 +643,7 @@ function mount(t) {
     if (t === active) stateControls();
   });
   on("did-stop-loading", () => {
+    t.returning = false;
     t.loading = false;
     t.departing = false;
     if (t === active) edges.refresh();
@@ -683,6 +738,12 @@ function renderTabs() {
     "</div>";
   const ordered = arr;
   side.present(arr, mode);
+  const dock = $("field");
+  if (!dock.querySelector(".returnPin"))
+    $("refresh").insertAdjacentHTML("beforebegin", pinControl());
+  const control = dock.querySelector(".returnPin");
+  control.hidden = mode === "vertical";
+  updatePinControl(control, active);
   const html = mode === "separate" ? ordered.map(tab).join("") : "";
   $("row").innerHTML =
     mode === "separate" && (arr.length > 1 || prefs.always) ? html : "";
@@ -1933,8 +1994,10 @@ async function act(code, el) {
       if (!selected.url && !prefs.startPage) return quickSearch();
       addTab(selected.url);
       break;
+    case "returnPin":
+      return goToPin(tab);
     case "pin":
-      selected.pinned = !selected.pinned;
+      setPinned(selected, !selected.pinned);
       renderTabs();
       remember();
       break;
@@ -2383,7 +2446,7 @@ document.addEventListener("drop", (e) => {
   if (i !== j && i >= 0 && j >= 0) {
     const pinned = tabs[j].pinned;
     const [from] = tabs.splice(i, 1);
-    from.pinned = pinned;
+    setPinned(from, pinned);
     tabs.splice(j, 0, from);
     renderTabs();
     remember();
@@ -2564,6 +2627,16 @@ async function boot() {
   window.desktop.listen(events);
   spaces.restore(old, s.spaces);
   if (restored.length) {
+    // Sessions saved before 2.4 know only the last visited address.
+    for (const t of restored) {
+      if (!t.pinned) {
+        delete t.pinURL;
+        continue;
+      }
+      if (t.pinURL === "") continue;
+      const u = http(t.pinURL) && URL.parse(t.pinURL);
+      if (!u || u.username || u.password) t.pinURL = t.url;
+    }
     const homeIds = new Map();
     for (const t of restored)
       if (!groups.includes(t.group)) t.group = groups[0];

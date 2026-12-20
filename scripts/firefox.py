@@ -60,6 +60,7 @@ def prepare(source, out, dev=False):
         # list tasks would run the engine without the launcher and profile.
         "browser.privateWindowSeparation.enabled": False,
         "browser.taskbar.lists.enabled": False,
+        "browser.lume.preview": True,
         "browser.download.panel.shown": True,
         "browser.download.alwaysOpenPanel": False,
         "browser.aboutwelcome.enabled": False,
@@ -130,6 +131,33 @@ def prepare(source, out, dev=False):
                 content = (APP / "assets/logo.png").read_bytes()
             if name == "chrome/browser/content/branding/about-logo.svg":
                 content = (APP / "assets/logo.svg").read_bytes()
+            if name == "actors/ClickHandlerChild.sys.mjs":
+                marker = b"isFromMiddleMousePasteHandler = false) {"
+                assert content.count(marker) == 1
+                content = content.replace(marker, b"isFromMiddleMousePasteHandler = false, anchor = null) {")
+                marker = b'      json.href = href;'
+                assert content.count(marker) == 1
+                content = content.replace(marker, marker + b"""
+      if (anchor) {
+        event.preventDefault();
+        json.lumeLink = anchor;
+      }
+""")
+                new.writestr("actors/LumePreviewChild.sys.mjs", (NATIVE / "preview-click.sys.mjs").read_bytes())
+            if name == "actors/ClickHandlerParent.sys.mjs":
+                # Keep native principal, container, referrer and security policy.
+                marker = b'    if (where == "current") {'
+                assert content.count(marker) == 1
+                content = content.replace(marker, b"""
+    if (data.lumeLink) where = "tab";
+""" + marker)
+                marker = b'    window.openLinkIn(data.href, where, params);'
+                assert content.count(marker) == 1
+                content = content.replace(marker, b"""
+    if (data.lumeLink && this.browsingContext === this.browsingContext.top &&
+        this.browsingContext.currentWindowGlobal === this.manager &&
+        window.lumePreviewLink?.(browser, data.href, data.lumeLink, params)) return;
+""" + marker)
             if name == BASE + "translations/fullPageTranslationsPanel.js":
                 marker = b"PanelMultiView.openPopup(panel, target, {"
                 assert content.count(marker) == 1
@@ -156,12 +184,14 @@ def prepare(source, out, dev=False):
                 assert b"</head>" in content
                 content = content.replace(
                     b"</head>",
+                    b'<link rel="stylesheet" href="chrome://browser/content/lume/peek.css"/>'
                     b'<link rel="stylesheet" href="chrome://browser/content/lume/popups.css"/></head>',
                 )
                 assert b"</html:body>" in content
                 content = content.replace(
                     b"</html:body>",
                     b'<html:script src="chrome://browser/content/lume/liquid.js"></html:script>\n'
+                    b'<html:script src="chrome://browser/content/lume/peek.js"></html:script>\n'
                     b'<html:script src="chrome://browser/content/lume/host.js"></html:script>\n</html:body>',
                 )
             if name.endswith(("/branding/brand.ftl", "/branding/brand.properties")):
@@ -211,6 +241,8 @@ def prepare(source, out, dev=False):
         ] + ["assets/" + p.name for p in (APP / "assets").iterdir()]:
             new.writestr(BASE + "lume/" + filename, (APP / filename).read_bytes())
         for f in [*NATIVE.glob("*.js"), *NATIVE.glob("*.mjs"), *NATIVE.glob("*.css")]:
+            if f.name == "preview-click.sys.mjs":
+                continue
             js = f.read_text().replace("@LUME_VERSION@", VERSION)
             new.writestr(BASE + "lume/" + f.name, js.encode())
 

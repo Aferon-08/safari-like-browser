@@ -304,26 +304,42 @@ const side = (() => {
         el._icon = t.icon;
         el._url = t.url;
         el._flags = [t.muted, t.sound, t.loading, t.pinned, panorama].join();
-        el.innerHTML =
+        // Keep the return button mounted across title, icon and load events
+        // so that navigation does not restart its depth transition.
+        for (const child of [...el.children])
+          if (child !== el._return) child.remove();
+        el.insertAdjacentHTML(
+          "beforeend",
           (panorama
             ? '<span class="snapshot"></span>'
             : '<span class="tabIcon">' +
               (t.loading ? '<i class="spinner"></i>' : mark(t, 16)) +
               "</span>") +
-          '<span class="tabTitle">' +
-          esc(t.title) +
-          "</span>" +
-          (t.pinned ? ico("Pin", 12) : "") +
-          (t.sound || t.muted
-            ? button(
-                "mute",
-                t.muted ? "VolumeX" : "Volume2",
-                t.muted ? "Включить звук" : "Выключить звук",
-                "audio",
-                13,
-              )
-            : "") +
-          button("x", "X", "Закрыть вкладку", "close", 12);
+            '<span class="tabTitle">' +
+            esc(t.title) +
+            "</span>" +
+            (t.pinned ? ico("Pin", 12) : "") +
+            (t.sound || t.muted
+              ? button(
+                  "mute",
+                  t.muted ? "VolumeX" : "Volume2",
+                  t.muted ? "Включить звук" : "Выключить звук",
+                  "audio",
+                  13,
+                )
+              : "") +
+            button("x", "X", "Закрыть вкладку", "close", 12),
+        );
+      }
+      if (t.pinned) {
+        if (!el._return) {
+          el.insertAdjacentHTML("afterbegin", pinControl());
+          el._return = el.firstElementChild;
+        }
+        updatePinControl(el._return, t);
+      } else if (el._return) {
+        el._return.remove();
+        el._return = null;
       }
       if (panorama) refreshPreview(t);
     }
