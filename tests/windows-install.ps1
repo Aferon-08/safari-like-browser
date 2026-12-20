@@ -19,7 +19,7 @@ function Install-LumeTestBuild {
     foreach ($file in $exe, $uninstall, $menuLink, $key, $client, $progid) {
         if (!(Test-Path $file)) { throw "Missing $file" }
     }
-    if ((Get-ItemProperty $key).DisplayVersion -ne '2.0.0') { throw 'Incorrect installed version' }
+    if ((Get-ItemProperty $key).DisplayVersion -ne '2.1.0') { throw 'Incorrect installed version' }
     $urls = Get-ItemProperty "$client\Capabilities\URLAssociations"
     if ($urls.http -ne 'LumeURL' -or $urls.https -ne 'LumeURL' -or
         (Get-ItemProperty $registration).Lume -ne 'Software\Clients\StartMenuInternet\Lume\Capabilities' -or
@@ -51,17 +51,20 @@ try {
     $legacyHash = (Get-FileHash $state).Hash
     $newDir = Join-Path $profileDir 'Gecko\home'
     $newState = Join-Path $newDir 'lume.json'
-    $engine = Join-Path $path 'engine\firefox.exe'
+    $engine = Join-Path $path 'engine\Lume.exe'
+    $brand = (Get-Item $engine).VersionInfo
+    if ($brand.FileDescription -ne 'Lume' -or $brand.ProductName -ne 'Lume' -or $brand.OriginalFilename -ne 'Lume.exe') { throw 'Incorrect engine branding' }
+    Write-Host 'PASS Lume engine executable metadata'
     Start-Process $exe
     for ($i=0; $i -lt 60; $i++) {
         Start-Sleep -Seconds 1
-        $browser = Get-Process -Name 'firefox' -ErrorAction SilentlyContinue | Where-Object {
+        $browser = Get-Process -Name 'Lume' -ErrorAction SilentlyContinue | Where-Object {
             $_.Path -eq $engine -and $_.MainWindowHandle -ne [IntPtr]::Zero -and $_.MainWindowTitle -like 'Lume Windows OK*'
         } | Select-Object -First 1
         if ($browser) { break }
     }
     if (!$browser) {
-        Get-Process -Name 'firefox','Lume' -ErrorAction SilentlyContinue | Format-Table Id,Path,MainWindowTitle
+        Get-Process -Name 'Lume' -ErrorAction SilentlyContinue | Format-Table Id,Path,MainWindowTitle
         throw 'No page title from the installed browser'
     }
     $window = $browser.MainWindowHandle

@@ -122,6 +122,11 @@ const pages = http.createServer((req, res) => {
         ) +
         "</article>",
     );
+  else if (req.url === "/scroll")
+    res.end(`<!doctype html><title>Warm region</title>
+      <style>html,body{margin:0}section{height:180vh;background:#ef271b}section+section{background:#175add}</style>
+      <section></section><section></section>
+      <script>addEventListener("scroll",()=>document.title = scrollY>innerHeight*1.7?"Cool region":"Warm region")</script>`);
   else if (req.url === "/private")
     res.end(
       "<title>" +
@@ -261,6 +266,43 @@ async function check() {
   assert.equal(state().session.items.length, before + 1);
   assert.equal(windows().length, 1);
   ok("external URL at startup opens exactly one new foreground tab");
+  hit("Control_L+l", "#" + origin + "/scroll", "Return");
+  await wait(() => selected()?.title === "Warm region", "scroll fixture");
+  const x = Number(rect[3]),
+    y = Number(rect[4]);
+  const readColor = (name, px, py) => {
+    const rgb = execFileSync("convert", [
+      path.join(root, name + ".png"),
+      "-crop",
+      "8x8+" + px + "+" + py,
+      "+repage",
+      "-resize",
+      "1x1!",
+      "-depth",
+      "8",
+      "rgb:-",
+    ]);
+    return rgb[0] - rgb[2];
+  };
+  await sleep(1100);
+  show("warm");
+  hit("@" + (x + 538) + "," + (y + 462), "End");
+  await wait(() => selected()?.title === "Cool region", "native page scroll");
+  await sleep(1150);
+  show("cool");
+  for (const [dx, dy] of [
+    [112, Math.round(rect[2] * 0.75)],
+    [410, 20],
+  ]) {
+    const warm = readColor("warm", x + dx, y + dy),
+      cool = readColor("cool", x + dx, y + dy);
+    console.log("Panel red minus blue", dx, dy, warm, cool);
+    assert(
+      warm > 20 && cool < -20,
+      "both glass panels should follow the viewport",
+    );
+  }
+  ok("toolbar and sidebar follow the viewport when scrolling");
   await stop();
   console.log("All checks passed", count);
 }

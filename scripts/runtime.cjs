@@ -67,6 +67,8 @@ function prepare(target, out, dev = false) {
     ["scripts/firefox.py", source, out, ...(dev ? ["--dev"] : [])],
     { stdio: "inherit" },
   );
-  return path.join(out, windows ? "firefox.exe" : "firefox");
+  return windows
+    ? require("./brand.cjs").brandWindows(out)
+    : path.join(out, "firefox");
 }
 module.exports = { prepare };

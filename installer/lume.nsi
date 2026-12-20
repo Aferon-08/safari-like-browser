@@ -68,6 +68,12 @@ FunctionEnd
 
 !macro CheckClosed
   retry:
+  IfFileExists "$INSTDIR\engine\Lume.exe" 0 legacy
+  ClearErrors
+  FileOpen $0 "$INSTDIR\engine\Lume.exe" a
+  IfErrors locked
+  FileClose $0
+  legacy:
   IfFileExists "$INSTDIR\engine\firefox.exe" 0 launcher
   ClearErrors
   FileOpen $0 "$INSTDIR\engine\firefox.exe" a
@@ -92,8 +98,15 @@ Section "Lume"
   ; Only remove the previous engine from an installed 1.x instance.
   ReadRegStr $0 HKCU "${REGKEY}" "InstallLocation"
   ${If} $0 == "$INSTDIR"
-  ${AndIf} ${FileExists} "$INSTDIR\resources\app.asar"
-    !include "remove-1.x.nsh"
+    ${If} ${FileExists} "$INSTDIR\resources\app.asar"
+      !include "remove-1.x.nsh"
+    ${EndIf}
+    ReadRegStr $1 HKCU "${REGKEY}" "DisplayVersion"
+    ${If} $1 == "2.0.0"
+      Delete "$INSTDIR\engine\firefox.exe"
+      Delete "$INSTDIR\engine\firefox.exe.sig"
+      Delete "$INSTDIR\engine\firefox.VisualElementsManifest.xml"
+    ${EndIf}
   ${EndIf}
   SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\Uninstall.exe"

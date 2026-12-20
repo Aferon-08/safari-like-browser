@@ -57,6 +57,18 @@
       shown = null,
       overlay = false;
     const privateMode = PrivateBrowsingUtils.isWindowPrivate(window);
+    if (AppConstants.platform === "win") {
+      // Make the taskbar and Alt+Tab use the same icon as the shortcut,
+      // even when Gecko assigns a special icon to private windows.
+      try {
+        const exe = Services.dirsvc.get("XREExeF", Ci.nsIFile);
+        Cc["@mozilla.org/windows-ui-utils;1"]
+          .getService(Ci.nsIWindowsUIUtils)
+          .setWindowIconFromExe(window, exe.path, 0);
+      } catch (e) {
+        log(e);
+      }
+    }
     const send = (...event) => {
       if (live) port.postMessage({ event });
     };
@@ -264,17 +276,23 @@
       },
     };
     gBrowser.addTabsProgressListener(progress);
-    let edgeTimer;
+    let edgeTimer,
+      sampleUntil = 0;
     function dirty() {
       const id = ids.get(shown);
       if (id && !document.hidden && !overlay) send("dirty", id);
     }
+    // Keep sampling through inertial scrolling. Coalesce wheel events and
+    // let the renderer discard stale frames when focus changes mid-capture.
     function edgeBurst() {
+      if (!shown || overlay || document.hidden) return;
+      sampleUntil = performance.now() + 360;
       if (edgeTimer) return;
-      edgeTimer = setTimeout(() => {
-        edgeTimer = 0;
+      function tick() {
         dirty();
-      }, 60);
+        edgeTimer = performance.now() < sampleUntil ? setTimeout(tick, 40) : 0;
+      }
+      tick();
     }
     for (const name of [
       "wheel",
@@ -300,38 +318,57 @@
         new URL(spec(b)).hostname === "accounts.google.com"
       )
         return;
-      const url = spec(b),
-        zoom = b.fullZoom || 1;
-      const w = Math.round(b.clientWidth / zoom),
-        h = Math.round(b.clientHeight / zoom);
+      const url = spec(b);
+      const source = b.browsingContext.currentWindowGlobal;
+      const w = b.clientWidth,
+        h = b.clientHeight;
       if (w < 4 || h < 4) return;
-      async function image(cw, ch, dw, dh) {
-        const shot = await b.drawSnapshot(
-          0,
-          0,
-          cw,
-          ch,
-          Math.min(1, edges ? 0.25 : 380 / w),
-          "white",
-          false,
-        );
-        if (!shot) return;
-        const canvas = html("canvas");
-        canvas.width = dw;
-        canvas.height = dh;
-        const ctx = canvas.getContext("2d");
-        ctx.drawImage(shot, 0, 0, dw, dh);
+      // Explicit rectangles in Gecko are document-relative. Full viewport
+      // includes APZ scrolling, sticky headers and nested scrolling surfaces.
+      // Both strips must come from the same frame.
+      const scale = Math.min(1, (edges ? 196 : 380) / w) * (b.fullZoom || 1);
+      const shot = await b.drawSnapshot(0, 0, 0, 0, scale, "white", true);
+      if (!shot) return;
+      try {
+        if (
+          tab.linkedBrowser !== b ||
+          source !== b.browsingContext?.currentWindowGlobal ||
+          spec(b) !== url ||
+          (edges && shown !== tab)
+        )
+          return;
+        function image(cw, ch, dw, dh) {
+          const canvas = html("canvas");
+          canvas.width = dw;
+          canvas.height = dh;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(shot, 0, 0, cw, ch, 0, 0, dw, dh);
+          return edges
+            ? ctx.getImageData(0, 0, dw, dh).data
+            : canvas.toDataURL("image/jpeg", 0.74);
+        }
+        const { width, height } = shot;
+        if (!edges)
+          return image(
+            width,
+            height,
+            380,
+            Math.min(620, Math.round((380 * height) / width)),
+          );
+        return [
+          image(width, Math.min(height, Math.max(1, (55 * height) / h)), 80, 5),
+          edges[2]
+            ? image(
+                Math.min(width, Math.max(1, (115 * width) / w)),
+                height,
+                9,
+                80,
+              )
+            : null,
+        ];
+      } finally {
         shot.close();
-        if (!edges) return canvas.toDataURL("image/jpeg", 0.74);
-        return ctx.getImageData(0, 0, dw, dh).data;
       }
-      const result = edges
-        ? await Promise.all([
-            image(w, Math.min(h, 55), 80, 5),
-            edges[2] ? image(Math.min(w, 115), h, 9, 80) : null,
-          ])
-        : await image(w, h, 380, Math.min(620, Math.round((380 * h) / w)));
-      if (tab.linkedBrowser === b && spec(b) === url) return result;
     }
     function command(id, cmd, arg, options) {
       const t = tabs.get(id),
@@ -768,6 +805,7 @@
       () => {
         live = false;
         clearInterval(settle);
+        clearTimeout(edgeTimer);
         port.close();
         store?.close();
         downloadList?.removeView(downloads);

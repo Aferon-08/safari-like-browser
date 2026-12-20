@@ -14,7 +14,6 @@ const edges = (() => {
     left = $("edgeLeft"),
     cap = $("edgeCap");
   const previous = new Map();
-  let unchanged = 0;
   function paint(node, data) {
     const ctx = node.getContext("2d");
     if (data.length !== node.width * node.height * 4) return;
@@ -64,18 +63,9 @@ const edges = (() => {
     }
     return true;
   }
-  function watch(target, on) {
-    if (!target?.isConnected) return;
-    try {
-      target.send("watch-edges", on).catch(() => {});
-    } catch {
-      /* guest already detached */
-    }
-  }
   function stop() {
     ++epoch;
     previous.clear();
-    unchanged = 0;
     retries = 0;
     clearTimeout(queued);
     queued = 0;
@@ -83,7 +73,6 @@ const edges = (() => {
     // Do not let its pending IPC hold up the newly selected document.
     busy = false;
     pending = false;
-    watch(view, false);
     view = null;
     for (const node of [top, left, cap]) {
       node.getContext("2d").clearRect(0, 0, node.width, node.height);
@@ -117,7 +106,6 @@ const edges = (() => {
     vertical = side;
     if (!next) return;
     view = next;
-    watch(next, true);
     request();
   }
   function request() {
@@ -149,13 +137,8 @@ const edges = (() => {
           }, delay);
         }
         if (!data) return;
-        const upper = data[0] && paint(top, data[0]);
-        const side = data[1] && paint(left, data[1]);
-        if (upper || side) {
-          if (unchanged >= 8) view.send("edges-quiet", false).catch(() => {});
-          unchanged = 0;
-        } else if (++unchanged === 8)
-          view.send("edges-quiet", true).catch(() => {});
+        if (data[0]) paint(top, data[0]);
+        if (data[1]) paint(left, data[1]);
       }
     } catch {
     } finally {

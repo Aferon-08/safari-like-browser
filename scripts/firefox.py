@@ -33,8 +33,8 @@ def archive(path):
 
 
 def prepare(source, out, dev=False):
-    if not out.exists():
-        shutil.copytree(source, out)
+    if not out.exists() or (source / "firefox.exe").exists():
+        shutil.copytree(source, out, dirs_exist_ok=True)
     br = out / "browser"
     icons = br / "chrome/icons/default"
     icons.mkdir(parents=True, exist_ok=True)

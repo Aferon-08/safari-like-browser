@@ -78,9 +78,23 @@ func main() {
 			params = append(params, "-url", u.String())
 		}
 	}
-	cmd := exec.Command(filepath.Join(engine, "firefox.exe"), params...)
+	// Gecko can keep compiled browser scripts over a Lume-only upgrade.
+	info, err := os.Stat(filepath.Join(engine, "browser", "omni.ja"))
+	stamp := filepath.Join(dir, "lume-build")
+	var revision string
+	if err == nil {
+		revision = info.ModTime().UTC().String()
+		last, _ := os.ReadFile(stamp)
+		if string(last) != revision {
+			params = append(params, "-purgecaches")
+		}
+	}
+	cmd := exec.Command(filepath.Join(engine, "Lume.exe"), params...)
 	cmd.Dir = engine
 	if err := cmd.Start(); err != nil {
 		fail()
+	}
+	if revision != "" {
+		_ = os.WriteFile(stamp, []byte(revision), 0600)
 	}
 }
