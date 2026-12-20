@@ -266,7 +266,9 @@ async function check() {
   assert.equal(state().session.items.length, before + 1);
   assert.equal(windows().length, 1);
   ok("external URL at startup opens exactly one new foreground tab");
-  hit("Control_L+l", "#" + origin + "/scroll", "Return");
+  // Let the native window activation finish before sending text through XTest.
+  await sleep(900);
+  hit("Control_L+l", "!0.45", "#" + origin + "/scroll", "!0.3", "Return");
   await wait(() => selected()?.title === "Warm region", "scroll fixture");
   const x = Number(rect[3]),
     y = Number(rect[4]);
