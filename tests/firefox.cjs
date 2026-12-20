@@ -168,7 +168,9 @@ async function check() {
   ok("Gecko navigation and migration without rewriting the 1.x profile");
   await sleep(600);
   show("before");
-  const rect = windows()[0]?.match(/(\d+)x(\d+)\+\d+\+\d+\s+\+(\d+)\+(\d+)/);
+  const geometry = () =>
+    windows()[0]?.match(/(\d+)x(\d+)\+\d+\+\d+\s+\+(\d+)\+(\d+)/);
+  const rect = geometry();
   assert(rect, windows().join());
   hit(
     "@" +
@@ -320,6 +322,19 @@ async function check() {
     "back from preferences",
   );
   ok("native settings open and close inside the same Lume window");
+
+  // Test actual pointer motion, including the negative case in the URL field.
+  const drag = (offset, distance) => {
+    const [, , , left, top] = geometry().map(Number);
+    const px = left + offset,
+      py = top + 26;
+    hit(`@${px},${py},${px + distance},${py}`);
+    return Number(geometry()[3]) - left;
+  };
+  assert(drag(140, 110) > 50, "sidebar caption should move the window");
+  assert(drag(450, -90) < -40, "toolbar gap should move the window");
+  assert.equal(drag(760, 80), 0, "selecting address text moved the window");
+  ok("native window dragging leaves the address field interactive");
   await stop();
   console.log("All checks passed", count);
 }

@@ -72,6 +72,30 @@ try {
     Start-Sleep -Seconds 2
     if ((Get-FileHash $state).Hash -ne $legacyHash -or !(Test-Path $newState)) { throw 'Failed profile migration' }
     Write-Host 'PASS Windows Gecko launch, migration, navigation and JavaScript'
+    # Ask the actual installed Gecko window which parts belong to the OS title bar.
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class LumeCaption {
+    [StructLayout(LayoutKind.Sequential)]
+    struct Point { public int x, y; }
+    [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr hwnd, ref Point point);
+    [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern IntPtr SendMessageW(IntPtr hwnd, uint msg, IntPtr wp, IntPtr lp);
+    public static int Hit(IntPtr hwnd, int x, int y) {
+        double scale = GetDpiForWindow(hwnd) / 96.0;
+        var p = new Point {x = (int)(x * scale), y = (int)(y * scale)};
+        if (!ClientToScreen(hwnd, ref p)) throw new Exception("Unknown browser window");
+        return (int) SendMessageW(hwnd, 0x0084, IntPtr.Zero, (IntPtr)((p.y << 16) | (p.x & 65535)));
+    }
+}
+'@
+    $caption = [LumeCaption]::Hit($window, 140, 26)
+    $control = [LumeCaption]::Hit($window, 44, 26)
+    if ($caption -ne 2 -or $control -eq 2) {
+        throw "Expected HTCAPTION beside the window buttons only. Caption=$caption, button=$control"
+    }
+    Write-Host 'PASS native Windows caption and interactive window buttons'
     Start-Process $exe -ArgumentList '--open-url','--','http://127.0.0.1:4141/external.html'
     for ($i=0; $i -lt 25; $i++) {
         Start-Sleep -Seconds 1

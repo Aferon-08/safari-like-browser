@@ -86,6 +86,8 @@
    #navigator-toolbox {position:fixed!important;inset:0 0 auto 0!important;opacity:0!important;pointer-events:none!important;z-index:0!important}
    #TabsToolbar,#toolbar-menubar,#PersonalToolbar,#sidebar-main,#sidebar-box,#sidebar-splitter,#vertical-tabs {visibility:collapse!important;min-height:0!important;height:0!important}
    #browser {position:fixed!important;min-width:0!important;min-height:0!important;right:0;bottom:0;}
+   .lume-grip {position:fixed;z-index:6;-moz-window-dragging:drag;user-select:none}
+   :root:is([inDOMFullscreen],[inFullscreen]) .lume-grip {display:none!important}
    :root[inDOMFullscreen] #lume-shell { display:none!important }
    :root[inDOMFullscreen] #browser {inset:0!important;width:auto!important;height:auto!important;visibility:visible!important}
    :root {min-width:760px!important;min-height:490px!important}
@@ -129,7 +131,40 @@
     anchor.style.cssText =
       "position:fixed;width:1px;height:1px;pointer-events:none";
     document.body.appendChild(anchor);
+    // Native caption hit testing preserves snapping and maximized-window drags.
+    const grips = [];
+    function updateTitleBar(regions) {
+      let used = 0;
+      for (const region of regions.slice(0, 16)) {
+        if (
+          !Array.isArray(region) ||
+          region.length !== 4 ||
+          !region.every(Number.isInteger)
+        )
+          continue;
+        const [x, y, w, h] = region;
+        if (
+          x < 0 ||
+          y < 0 ||
+          w <= 0 ||
+          h <= 0 ||
+          x + w > window.innerWidth ||
+          y + h > 64
+        )
+          continue;
+        if (!grips[used]) {
+          const grip = html("div");
+          grip.className = "lume-grip";
+          grip.setAttribute("aria-hidden", "true");
+          grips.push(document.body.appendChild(grip));
+        }
+        grips[used++].style.cssText =
+          `left:${x}px;top:${y}px;width:${w}px;height:${h}px`;
+      }
+      while (grips.length > used) grips.pop().remove();
+    }
     function layout(id, rect, onTop) {
+      updateTitleBar(rect.titleBar);
       if (
         Number.isFinite(rect.fieldRight) &&
         Number.isFinite(rect.fieldBottom)

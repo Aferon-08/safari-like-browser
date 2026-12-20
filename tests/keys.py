@@ -16,9 +16,21 @@ def press(name, down=True):
 
 for arg in sys.argv[1:]:
     if arg.startswith("@"):
-        x, y = map(int, arg[1:].split(","))
+        x, y, *end = map(int, arg[1:].split(","))
         xtest.fake_input(d, X.MotionNotify, x=x, y=y)
         xtest.fake_input(d, X.ButtonPress, 1)
+        if end:
+            ex, ey = end
+            d.sync()
+            time.sleep(0.13)
+            for step in range(1, 13):
+                xtest.fake_input(
+                    d, X.MotionNotify,
+                    x=x + (ex - x) * step // 12,
+                    y=y + (ey - y) * step // 12,
+                )
+                d.sync()
+                time.sleep(0.04)
         xtest.fake_input(d, X.ButtonRelease, 1)
     elif arg.startswith("#"):
         for c in arg[1:]:

@@ -2,6 +2,51 @@
 const sites = (() => {
   const handles = new Map();
   let lastLayout = "";
+  // Only the parent browser window can register native title-bar regions.
+  // Measure the gaps, leaving the controls, tab strip and splitter untouched.
+  const header = document.querySelector("main > header");
+  function titleBar() {
+    if (
+      !pop.hidden ||
+      !$("overview").hidden ||
+      body.classList.contains("resizing")
+    )
+      return [];
+    const h = header.getBoundingClientRect();
+    if (!h.height) return [];
+    const lights = $("lights").getBoundingClientRect();
+    const boxes = [...header.querySelectorAll("#left > *, #center, #right > *")]
+      .map((node) => node.getBoundingClientRect())
+      .filter((box) => box.width && box.height)
+      .sort((a, b) => a.left - b.left);
+    const regions = [];
+    function add(left, top, right, bottom) {
+      const x = Math.ceil(left),
+        y = Math.ceil(top);
+      const w = Math.floor(right) - x,
+        height = Math.floor(bottom) - y;
+      if (w > 2 && height > 1) regions.push([x, y, w, height]);
+    }
+    const start = Math.max(h.left + 5, lights.right + 5);
+    const end = h.right - 5;
+    const top = Math.min(h.bottom, ...boxes.map((b) => b.top)) - 1;
+    const bottom = Math.max(h.top, ...boxes.map((b) => b.bottom)) + 1;
+    add(
+      lights.right + 5,
+      4,
+      h.left - 5,
+      $("sideHead").getBoundingClientRect().top,
+    );
+    add(start, 4, end, top);
+    add(start, bottom, end, h.bottom);
+    let left = start;
+    for (const box of boxes) {
+      add(left, top, box.left - 1, bottom);
+      left = Math.max(left, box.right + 1);
+    }
+    add(left, top, end, bottom);
+    return regions;
+  }
   function layout() {
     const id = active?.view?.id;
     const show =
@@ -9,6 +54,7 @@ const sites = (() => {
     const r = stage.getBoundingClientRect();
     const field = $("field").getBoundingClientRect();
     const rect = {
+      titleBar: titleBar(),
       fieldRight: Math.round(field.right),
       fieldBottom: Math.round(field.bottom),
       x: Math.round(r.left),
@@ -40,7 +86,11 @@ const sites = (() => {
   ])
     observe.observe(el, { attributeFilter: ["hidden"] });
   observe.observe(body, { attributeFilter: ["class"] });
-  new ResizeObserver(layout).observe(stage);
+  const resize = new ResizeObserver(layout);
+  for (const el of [stage, header, $("center"), $("left"), $("right")])
+    resize.observe(el);
+  for (const el of [$("left"), $("right")])
+    observe.observe(el, { childList: true });
   class Page {
     constructor(tab, adopted) {
       this.tab = tab;
