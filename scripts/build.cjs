@@ -19,7 +19,7 @@ async function build() {
     [
       "build",
       "-trimpath",
-      "-ldflags=-s -w -H=windowsgui",
+      `-ldflags=-s -w -H=windowsgui -X main.version=${appVersion}`,
       "-o",
       main,
       "launcher/main.go",

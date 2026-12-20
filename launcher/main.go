@@ -25,6 +25,39 @@ type index struct {
 
 var allowed = regexp.MustCompile("^(home|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$")
 
+// A Lume update can keep the same Gecko build ID. The script preloader
+// can reuse compiled browser chrome before -purgecaches takes effect,
+// especially if the first launch of an updated executable exits early.
+// Invalidate only generated code in this profile, before starting Gecko.
+var compiled = regexp.MustCompile(`^((scriptCache|urlCache)(-child)?(-current)?\.bin|startupCache\.[0-9]+\.(little|big))$`)
+
+func invalidateCode(profile string) bool {
+	dir := filepath.Join(profile, "startupCache")
+	info, err := os.Lstat(dir)
+	if os.IsNotExist(err) {
+		return true
+	}
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return false
+	}
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	ok := true
+	for _, file := range files {
+		if file.Type().IsRegular() && compiled.MatchString(file.Name()) {
+			err := os.Remove(filepath.Join(dir, file.Name()))
+			if err != nil && !os.IsNotExist(err) {
+				ok = false
+			}
+		}
+	}
+	return ok
+}
+
+var version = "dev"
+
 func fail() {
 	message, _ := syscall.UTF16PtrFromString("Не удалось запустить Lume. Проверьте папку программы и доступ к профилю.")
 	caption, _ := syscall.UTF16PtrFromString("Lume")
@@ -83,10 +116,16 @@ func main() {
 	stamp := filepath.Join(dir, "lume-build")
 	var revision string
 	if err == nil {
-		revision = info.ModTime().UTC().String()
+		revision = version + " " + info.ModTime().UTC().String()
 		last, _ := os.ReadFile(stamp)
 		if string(last) != revision {
 			params = append(params, "-purgecaches")
+			if !invalidateCode(dir) {
+				// Retry after a running instance releases its cache files.
+				revision = ""
+			}
+		} else {
+			revision = ""
 		}
 	}
 	cmd := exec.Command(filepath.Join(engine, "Lume.exe"), params...)

@@ -55,6 +55,10 @@ try {
     $brand = (Get-Item $engine).VersionInfo
     if ($brand.FileDescription -ne 'Lume' -or $brand.ProductName -ne 'Lume' -or $brand.OriginalFilename -ne 'Lume.exe') { throw 'Incorrect engine branding' }
     Write-Host 'PASS Lume engine executable metadata'
+    $startup = New-Item -ItemType Directory -Force -Path (Join-Path $newDir 'startupCache')
+    $stale = Join-Path $startup.FullName 'scriptCache-current.bin'
+    Set-Content $stale 'stale browser script'
+    $oldScript = (Get-FileHash $stale).Hash
     Start-Process $exe
     for ($i=0; $i -lt 60; $i++) {
         Start-Sleep -Seconds 1
@@ -71,7 +75,11 @@ try {
     Write-Host "Window title $($browser.MainWindowTitle)"
     Start-Sleep -Seconds 2
     if ((Get-FileHash $state).Hash -ne $legacyHash -or !(Test-Path $newState)) { throw 'Failed profile migration' }
-    Write-Host 'PASS Windows Gecko launch, migration, navigation and JavaScript'
+    $stamp = Get-Content (Join-Path $newDir 'lume-build') -Raw
+    if ($stamp -notlike '2.1.0 *' -or ((Test-Path $stale) -and (Get-FileHash $stale).Hash -eq $oldScript)) {
+        throw 'Stale browser code after upgrade'
+    }
+    Write-Host 'PASS Windows Gecko launch, script cache refresh, migration, navigation and JavaScript'
     # Ask the actual installed Gecko window which parts belong to the OS title bar.
     Add-Type -TypeDefinition @'
 using System;
