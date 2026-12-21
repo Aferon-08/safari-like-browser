@@ -15,6 +15,9 @@ def press(name, down=True):
 
 
 for arg in sys.argv[1:]:
+    right_click = arg.startswith("Right+@")
+    if right_click:
+        arg = arg[6:]
     shift_click = arg.startswith("Shift+@")
     if shift_click:
         arg = arg[6:]
@@ -24,7 +27,8 @@ for arg in sys.argv[1:]:
     if arg.startswith("@"):
         x, y, *end = map(int, arg[1:].split(","))
         xtest.fake_input(d, X.MotionNotify, x=x, y=y)
-        xtest.fake_input(d, X.ButtonPress, 1)
+        button = 3 if right_click else 1
+        xtest.fake_input(d, X.ButtonPress, button)
         if end:
             ex, ey = end
             d.sync()
@@ -37,7 +41,7 @@ for arg in sys.argv[1:]:
                 )
                 d.sync()
                 time.sleep(0.04)
-        xtest.fake_input(d, X.ButtonRelease, 1)
+        xtest.fake_input(d, X.ButtonRelease, button)
         if shift_click:
             d.sync()
             time.sleep(0.12)

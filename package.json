@@ -1,7 +1,7 @@
 {
   "name": "lume-browser",
   "productName": "Lume",
-  "version": "2.4.0",
+  "version": "2.4.1",
   "description": "Lume — браузер для Windows с вертикальными вкладками на основе Firefox",
   "private": true,
   "scripts": {

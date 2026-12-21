@@ -474,6 +474,14 @@ function release(t) {
     v.remove();
   }
 }
+// Existing sessions may include deliberately duplicated pages. Only remove
+// copies on request, keeping the chosen tab, pins, and other workspaces.
+function duplicatesOf(tab) {
+  if (!tabs.includes(tab) || tab.group !== group || !http(tab.url)) return [];
+  return tabs.filter(
+    (t) => t !== tab && t.group === group && !t.pinned && t.url === tab.url,
+  );
+}
 function closeTab(t, record = true) {
   if (!t) return;
   const arr = current(),
@@ -1432,7 +1440,8 @@ function panel(key, el) {
           "У каждого профиля свои окна, история, закладки и данные сайтов.",
         );
       break;
-    case "tabmenu":
+    case "tabmenu": {
+      const duplicates = duplicatesOf(selected);
       html =
         item(
           "pin",
@@ -1462,9 +1471,18 @@ function panel(key, el) {
               .join("") +
             line
           : "") +
+        (duplicates.length
+          ? item(
+              "closeCopies",
+              "Copy",
+              "Закрыть дубликаты",
+              String(duplicates.length),
+            )
+          : "") +
         item("others", "SquareStack", "Закрыть остальные") +
         item("closeSelected", "X", "Закрыть вкладку");
       break;
+    }
     case "history":
     case "laterList":
     case "bookmarks": {
@@ -1985,6 +2003,12 @@ async function act(code, el) {
     case "closeSelected":
       closeTab(selected);
       break;
+    case "closeCopies": {
+      const copies = duplicatesOf(selected);
+      if (copies.includes(active)) select(selected);
+      for (const other of copies) closeTab(other);
+      break;
+    }
     case "others":
       select(selected);
       for (const other of list)

@@ -21,7 +21,7 @@ function Install-LumeTestBuild {
     foreach ($file in $exe, $uninstall, $menuLink, $key, $client, $progid) {
         if (!(Test-Path $file)) { throw "Missing $file" }
     }
-    if ((Get-ItemProperty $key).DisplayVersion -ne '2.4.0') { throw 'Incorrect installed version' }
+    if ((Get-ItemProperty $key).DisplayVersion -ne '2.4.1') { throw 'Incorrect installed version' }
     $urls = Get-ItemProperty "$client\Capabilities\URLAssociations"
     if ($urls.http -ne 'LumeURL' -or $urls.https -ne 'LumeURL' -or
         (Get-ItemProperty $registration).Lume -ne 'Software\Clients\StartMenuInternet\Lume\Capabilities' -or
@@ -45,7 +45,7 @@ Write-Host "PASS $($files.Count) installed files match the verified ZIP"
 # Give the browser a local page to restore. The title is set by the page itself.
 $fixture = New-Item -ItemType Directory -Path '.\fixture'
 Set-Content -Path '.\fixture\index.html' -Value '<!doctype html><title>initial</title><script>document.title="Lume Windows OK"</script>'
-Set-Content -Path '.\fixture\external.html' -Value '<!doctype html><title>External Lume OK</title><body>Second page</body>'
+Set-Content -Path '.\fixture\external.html' -Value '<!doctype html><title>Layout check</title><body style="height:300vh">Second page<script>function check(){document.title=innerWidth===document.documentElement.clientWidth?"External Lume OK":"Scrollbar takes page width"} addEventListener("resize",check); check()</script></body>'
 $server = Start-Process -FilePath 'python' -ArgumentList '-m http.server 4141 --bind 127.0.0.1' -WorkingDirectory $fixture.FullName -PassThru
 try {
     Start-Sleep -Seconds 2
@@ -81,7 +81,7 @@ try {
     Start-Sleep -Seconds 2
     if ((Get-FileHash $state).Hash -ne $legacyHash -or !(Test-Path $newState)) { throw 'Failed profile migration' }
     $stamp = Get-Content (Join-Path $newDir 'lume-build') -Raw
-    if ($stamp -notlike '2.4.0 *' -or ((Test-Path $stale) -and (Get-FileHash $stale).Hash -eq $oldScript)) {
+    if ($stamp -notlike '2.4.1 *' -or ((Test-Path $stale) -and (Get-FileHash $stale).Hash -eq $oldScript)) {
         throw 'Stale browser code after upgrade'
     }
     Write-Host 'PASS Windows Gecko launch, script cache refresh, migration, navigation and JavaScript'
@@ -177,6 +177,27 @@ public static class LumeCaption {
     if (($cache | ConvertFrom-Json).'1'.data.Length -lt 50 -or $cache.Contains('data:image')) { throw 'Invalid preview cache' }
     Write-Host 'PASS protected tab preview in profile'
     if ((Get-Content $newState -Raw | ConvertFrom-Json).history.title -notcontains 'Lume Windows OK') { throw 'Visit not saved' }
+    # Make Gecko try both ordinary and one-shot automatic session restore.
+    # The installed browser must still restore just the two Lume tabs, in order.
+    foreach ($pref in @('user_pref("browser.startup.page", 3);', 'user_pref("browser.startup.page", 0); user_pref("browser.sessionstore.resume_session_once", true);')) {
+        Set-Content -Encoding utf8NoBOM -Path (Join-Path $newDir 'user.js') -Value $pref
+        Start-Process $menuLink
+        for ($i=0; $i -lt 45; $i++) {
+            Start-Sleep -Seconds 1
+            $browser = Get-Process -Name 'Lume' -ErrorAction SilentlyContinue | Where-Object {
+                $_.Path -eq $engine -and $_.MainWindowHandle -ne [IntPtr]::Zero -and $_.MainWindowTitle -like 'External Lume OK*'
+            } | Select-Object -First 1
+            if ($browser) { break }
+        }
+        if (!$browser) { throw 'Expected the previous foreground page with an overlay scrollbar' }
+        Start-Sleep -Seconds 2
+        $resumed = (Get-Content $newState -Raw | ConvertFrom-Json).session
+        if ($resumed.active -ne $session.active -or ($resumed.items.id -join ',') -ne ($session.items.id -join ',') -or
+            ($resumed.items.url -join ',') -ne ($session.items.url -join ',')) { throw 'Restart changed the list of tabs' }
+        if (!$browser.CloseMainWindow() -or !$browser.WaitForExit(20000)) { throw 'Could not close resumed window' }
+        Start-Sleep -Seconds 1
+    }
+    Write-Host 'PASS two restarts with competing restore settings, stable tabs and overlay scrollbar'
 } finally {
     Stop-Process -Id $server.Id -ErrorAction SilentlyContinue
 }

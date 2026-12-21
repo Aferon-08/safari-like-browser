@@ -200,7 +200,15 @@ const pages = http.createServer((req, res) => {
     res.end(`<!doctype html><title>Warm region</title>
       <style>html,body{margin:0}section{height:180vh;background:#ef271b}section+section{background:#175add}</style>
       <section></section><section></section>
-      <script>addEventListener("scroll",()=>document.title = scrollY>innerHeight*1.7?"Cool region":"Warm region")</script>`);
+      <script>
+        function region() {
+          document.title = innerWidth !== document.documentElement.clientWidth ? "Scrollbar gutter" :
+            scrollY>innerHeight*1.7 ? "Cool region" : "Warm region";
+        }
+        addEventListener("scroll",region);
+        addEventListener("resize",region);
+        region();
+      </script>`);
   else if (req.url === "/private")
     res.end(
       "<title>" +
@@ -388,7 +396,7 @@ async function check() {
       "both glass panels should follow the viewport",
     );
   }
-  ok("toolbar and sidebar follow the viewport when scrolling");
+  ok("overlay scrollbar takes no page width and glass follows scrolling");
   hit("Control_L+Shift_L+comma");
   await wait(
     () => windows().some((w) => w.includes("Настройки")),
@@ -586,6 +594,77 @@ async function check() {
   assert.equal(previewLoads, 3);
   assert.equal(state().session.items.length, countBefore + 1);
   ok("expanding preserves input and scroll without another GET");
+  await stop();
+  // Reproduce competing Firefox and Lume restores. A matching URL is not
+  // a tab identity: deliberate copies, pinned tabs and workspaces must survive.
+  const same = origin + "/two";
+  const session = {
+    groups: ["Личное", "Работа"],
+    active: 2,
+    items: [1, 2, 3, 4, 5, 6].map((id) => ({
+      id,
+      group: id === 6 ? "Работа" : "Личное",
+      pinned: id === 1,
+      title: "Second page",
+      url: id === 5 ? same + "?v=2" : same,
+    })),
+  };
+  fs.writeFileSync(
+    path.join(profile, "lume.json"),
+    JSON.stringify({
+      session,
+      prefs: { theme: "dark", size: "medium", restore: true },
+    }),
+  );
+  const identities = () =>
+    state().session.items.map(({ id, group, url, pinned }) => [
+      id,
+      group,
+      url,
+      pinned,
+    ]);
+  const expected = identities();
+  // Also exercise one-off restart requests independently of the normal setting.
+  for (const page of [3, 0]) {
+    fs.appendFileSync(
+      path.join(profile, "user.js"),
+      `
+user_pref("browser.startup.page", ${page});
+user_pref("browser.sessionstore.resume_session_once", ${page === 0});
+`,
+    );
+    start();
+    await wait(() => showing("Second page"), "resume existing tabs", 25000);
+    await sleep(1400);
+    assert.equal(windows().length, 1);
+    assert.equal(state().session.active, 2);
+    assert.deepEqual(identities(), expected);
+    if (page === 3) await stop();
+  }
+  ok(
+    "repeat startup keeps intentionally identical tabs, IDs, order and workspaces",
+  );
+  const [, , , ox, oy] = geometry().map(Number);
+  hit("Right+@" + (ox + 68) + "," + (oy + 214), "!0.45");
+  show("duplicates");
+  hit("@" + (ox + 158) + "," + (oy + 469));
+  await wait(
+    () => state().session.items.length === 4,
+    "remove matching unpinned copies",
+  );
+  assert.equal(state().session.active, 2);
+  assert.deepEqual(
+    identities(),
+    expected.filter(([id]) => ![3, 4].includes(id)),
+  );
+  hit("Control_L+Shift_L+t");
+  await wait(
+    () => state().session.items.length === 5 && selected().url === same,
+    "reopen removed copy",
+  );
+  ok(
+    "cleanup protects the selected tab, pins, different URLs and other workspaces and supports undo",
+  );
   await stop();
   console.log("All checks passed", count);
 }

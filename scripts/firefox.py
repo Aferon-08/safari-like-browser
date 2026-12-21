@@ -51,7 +51,22 @@ def prepare(source, out, dev=False):
         .replace("Enabled=1", "Enabled=0")
     )
     (br / "application.ini").write_text(ini)
+    # Only Lume restores windows from the profile. Firefox can otherwise
+    # append its own copies of recently loaded tabs, even after a one-off
+    # restart. Lock at default-pref load time, before SessionStartup runs.
+    session_prefs = {
+        "browser.startup.page": 0,
+        "browser.sessionstore.resume_from_crash": False,
+        "browser.sessionstore.resume_session_once": False,
+    }
     settings = {
+        # Gecko's Cocoa renderer draws rounded, contrast-aware thumbs.
+        # Overlay only while scrolling, without reserving a strip of the page.
+        "widget.non-native-theme.scrollbar.style": 1,
+        "ui.useOverlayScrollbars": 1,
+        "ui.scrollbarDisplayOnMouseMove": 0,
+        "ui.scrollbarFadeBeginDelay": 740,
+        "ui.scrollbarFadeDuration": 300,
         "browser.preonboarding.enabled": False,
         "datareporting.policy.dataSubmissionEnabled": False,
         "termsofuse.bypassNotification": True,
@@ -65,7 +80,6 @@ def prepare(source, out, dev=False):
         "browser.download.alwaysOpenPanel": False,
         "browser.aboutwelcome.enabled": False,
         "browser.startup.homepage": "about:blank",
-        "browser.startup.page": 0,
         "browser.startup.homepage_override.mstone": "ignore",
         "browser.startup.blankWindow": False,
         "browser.startup.preXulSkeletonUI": False,
@@ -74,7 +88,6 @@ def prepare(source, out, dev=False):
         "browser.tabs.warnOnClose": False,
         "browser.tabs.closeWindowWithLastTab": False,
         "browser.tabs.inTitlebar": 1,
-        "browser.sessionstore.resume_from_crash": False,
         "browser.profiles.enabled": False,
         "browser.tabs.groups.enabled": False,
         "browser.toolbars.bookmarks.visibility": "never",
@@ -205,6 +218,10 @@ def prepare(source, out, dev=False):
                     "".join(
                         "\npref(" + json.dumps(k) + "," + json.dumps(v) + ");"
                         for k, v in settings.items()
+                    )
+                    + "".join(
+                        f"\npref({json.dumps(k)},{json.dumps(v)},locked);"
+                        for k, v in session_prefs.items()
                     )
                     + "\n"
                 ).encode()
