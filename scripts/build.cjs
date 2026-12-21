@@ -66,7 +66,7 @@ async function build() {
 
   fs.copyFileSync("app/vendor/lucide-LICENSE.txt", dir + "/lucide-LICENSE.txt");
   fs.copyFileSync("NOTICE.md", dir + "/NOTICE.txt");
-  fs.copyFileSync("MPL-2.0.txt", dir + "/MPL-2.0.txt");
+  fs.copyFileSync("LICENSE", dir + "/MPL-2.0.txt");
   fs.copyFileSync("README.md", dir + "/README.txt");
   console.log("Windows executable ready", output);
   const target = path.resolve("dist/Lume-Windows-x64.zip");

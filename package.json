@@ -4,6 +4,7 @@
   "version": "2.5.0",
   "description": "Lume — браузер для Windows с вертикальными вкладками на основе Firefox",
   "private": true,
+  "license": "MPL-2.0",
   "scripts": {
     "assets": "node scripts/assets.cjs",
     "build": "npm run assets && node scripts/build.cjs",

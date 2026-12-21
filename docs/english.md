@@ -44,4 +44,8 @@ To run without installing, extract the entire ZIP and launch `Lume.exe`. The ZIP
 
 [User guide in Russian](guide.md) · [Report an issue](https://github.com/Aferon-08/safari-like-browser/issues/new) · [Build instructions in Russian](build.md) · [Third-party notices](../NOTICE.md)
 
+## License
+
+Lume source code is available under the [Mozilla Public License 2.0](../LICENSE). See the [name and logo guidelines](../NOTICE.md#lume-name-and-logo) for branding a fork.
+
 <sub>Lume is an independent project. Apple and Mozilla do not distribute this browser.</sub>

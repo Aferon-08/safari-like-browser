@@ -6,7 +6,7 @@
 
 **Браузер для Windows с вертикальными вкладками и панелями в стиле Safari.**
 
-[![Последняя версия][release-badge]][latest] [![Загрузки файлов релизов][downloads-badge]][releases] ![Windows 10 и 11 x64][windows-badge] [![Движок Gecko][gecko-badge]](NOTICE.md)
+[![Последняя версия][release-badge]][latest] [![Загрузки файлов релизов][downloads-badge]][releases] [![Лицензия MPL-2.0][license-badge]](LICENSE) ![Windows 10 и 11 x64][windows-badge] [![Движок Gecko][gecko-badge]](NOTICE.md)
 
 [![Скачать установщик Lume для Windows x64](docs/media/windows.svg)][setup] [![Скачать ZIP для запуска без установки](docs/media/zip.svg)][zip]
 
@@ -58,7 +58,11 @@
 
 Нашли ошибку или хотите предложить функцию? [Напишите в Issues](https://github.com/Aferon-08/safari-like-browser/issues/new). Укажите версии Lume и Windows, опишите, как повторить ошибку и что вы ожидали увидеть. Скройте личные данные на скриншотах.
 
----
+## Лицензия
+
+Исходный код Lume распространяется по [Mozilla Public License 2.0](LICENSE). При распространении сборки сообщите получателям, где получить исходный код файлов под MPL, включая ваши изменения. Этот код должен оставаться доступным на условиях MPL.
+
+Для названия и логотипа действуют [отдельные правила](NOTICE.md#lume-name-and-logo). При распространении изменённого браузера используйте собственные название и значок, если у вас нет разрешения на использование бренда Lume. Можно указать «на основе Lume».
 
 <sub>Lume — независимый проект на основе Firefox. Apple и Mozilla не участвуют в его распространении. [Компоненты и лицензии](NOTICE.md) · [Значки и фотографии](docs/build.md#материалы)</sub>
 
@@ -70,3 +74,4 @@
 [latest]: https://github.com/Aferon-08/safari-like-browser/releases/latest
 [setup]: https://github.com/Aferon-08/safari-like-browser/releases/latest/download/Lume-Setup-x64.exe
 [zip]: https://github.com/Aferon-08/safari-like-browser/releases/latest/download/Lume-Windows-x64.zip
+[license-badge]: https://img.shields.io/badge/License-MPL--2.0-007b71?labelColor=30435e
