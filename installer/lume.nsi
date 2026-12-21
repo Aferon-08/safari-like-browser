@@ -20,6 +20,9 @@ VIAddVersionKey /LANG=1049 "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=1049 "FileDescription" "Установка Lume для Windows x64"
 VIAddVersionKey /LANG=1049 "LegalCopyright" "Lume contributors"
 !include "MUI2.nsh"
+!include "FileFunc.nsh"
+Var Updating
+Var Attempts
 !include "x64.nsh"
 !include "WinVer.nsh"
 !include "Win\COM.nsh"
@@ -37,6 +40,7 @@ VIAddVersionKey /LANG=1049 "LegalCopyright" "Lume contributors"
 
 !define MUI_WELCOMEPAGE_TITLE "Установка Lume ${VERSION}"
 !define MUI_WELCOMEPAGE_TEXT "Браузер с вертикальными вкладками и эффектом жидкого стекла.$\r$\n$\r$\nLume будет установлен для текущего пользователя в папку$\r$\n$INSTDIR$\r$\n$\r$\nЗакройте открытые окна Lume перед обновлением. Закладки и настройки сохранятся. После перехода с версии 1.x потребуется снова войти на сайты."
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipDuringUpdate
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TITLE "Lume установлен"
@@ -47,6 +51,7 @@ VIAddVersionKey /LANG=1049 "LegalCopyright" "Lume contributors"
 !define MUI_FINISHPAGE_SHOWREADME_TEXT "Создать ярлык на рабочем столе"
 !define MUI_FINISHPAGE_SHOWREADME_FUNCTION DesktopShortcut
 !define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipDuringUpdate
 !insertmacro MUI_PAGE_FINISH
 !define MUI_UNCONFIRMPAGE_TEXT_TOP "Удалить Lume с этого компьютера? Профили, закладки и история останутся в папке $APPDATA\Lume."
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -54,11 +59,22 @@ VIAddVersionKey /LANG=1049 "LegalCopyright" "Lume contributors"
 !insertmacro MUI_UNPAGE_FINISH
 !insertmacro MUI_LANGUAGE "Russian"
 
+Function SkipDuringUpdate
+  ${If} $Updating == 1
+    Abort
+  ${EndIf}
+FunctionEnd
+
 Function .onInit
   ${IfNot} ${RunningX64}
   ${OrIfNot} ${AtLeastWin10}
     MessageBox MB_OK|MB_ICONSTOP "Для Lume требуется Windows 10 или 11 x64." /SD IDOK
     Abort
+  ${EndIf}
+  ${GetParameters} $0
+  ${If} $0 == "/LUMEUPDATE"
+    StrCpy $Updating 1
+    StrCpy $Attempts 60
   ${EndIf}
   SetShellVarContext current
   SetRegView 64
@@ -121,6 +137,13 @@ FunctionEnd
   FileClose $0
   Goto ready
   locked:
+  ; The updater starts this installer while holding a read lock on its
+  ; verified image. Give the old launcher time to finish exiting.
+  ${If} $Attempts > 0
+    IntOp $Attempts $Attempts - 1
+    Sleep 150
+    Goto retry
+  ${EndIf}
   MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Закройте все окна Lume и нажмите «Повторить»." /SD IDCANCEL IDRETRY retry
   Abort
   ready:
@@ -179,6 +202,10 @@ Section "Lume"
   WriteRegDWORD HKCU "${REGKEY}" "EstimatedSize" ${SIZE_KB}
   WriteRegDWORD HKCU "${REGKEY}" "NoModify" 1
   WriteRegDWORD HKCU "${REGKEY}" "NoRepair" 1
+  ${If} $Updating == 1
+    SetAutoClose true
+    Exec '"$INSTDIR\Lume.exe" --after-update'
+  ${EndIf}
 SectionEnd
 
 Function un.onInit

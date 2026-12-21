@@ -188,7 +188,7 @@ function snapshot() {
       group,
       muted,
     }));
-  call("save", "session", {
+  return call("save", "session", {
     items,
     active: active?.id,
     groups,
@@ -232,6 +232,8 @@ function getPrefs(p) {
     layout: "vertical",
     previews: true,
     linkPreview: true,
+    checkUpdates: true,
+    autoUpdate: false,
     savePreviews: true,
     startPage: true,
     hoverCards: true,
@@ -1278,6 +1280,7 @@ function panel(key, el) {
   switch (key) {
     case "menu":
       html =
+        updates.menu() +
         item("new", "Plus", "Новая вкладка", "Ctrl+T") +
         item("window", "Square", "Новое окно", "Ctrl+N") +
         item("private", "Glasses", "Частное окно", "Ctrl+Shift+N") +
@@ -1886,6 +1889,7 @@ async function act(code, el) {
   const [a, k, val] = code.split(":"),
     v = currentView(),
     t = active;
+  if (a === "update") return updates.action(k);
   const byId = (id) => tabs.find((x) => x.id === Number(id));
   if (
     env.private &&
@@ -2123,6 +2127,14 @@ async function act(code, el) {
       return;
     case "toggle":
       prefs[k] = !prefs[k];
+      if (k === "checkUpdates" || k === "autoUpdate") {
+        if (!prefs.checkUpdates && k === "checkUpdates")
+          prefs.autoUpdate = false;
+        if (prefs.autoUpdate) prefs.checkUpdates = true;
+        apply();
+        if (prefs.checkUpdates && prefs[k]) updates.action("check");
+        return;
+      }
       if (k === "restore" && !env.private)
         call("save", "spaces", spaces.serialize(false));
       if (k === "previews") updatePreviews();
@@ -2569,6 +2581,7 @@ for (const node of [$("row"), $("center")])
 window.addEventListener("beforeunload", snapshot);
 function events(a, ...args) {
   const [x, y] = args;
+  if (a === "update") return updates.receive(x);
   if (a === "nativePanel") {
     body.classList.toggle("nativePanel", x);
     return;

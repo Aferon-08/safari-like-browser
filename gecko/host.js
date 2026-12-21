@@ -663,7 +663,7 @@
     const { watchDownloads } = ChromeUtils.importESModule(
       base + "downloads.sys.mjs",
     );
-    let downloadView;
+    let downloadView, updateView;
     async function filePicker(mode, content) {
       const fp = Cc["@mozilla.org/filepicker;1"].createInstance(
         Ci.nsIFilePicker,
@@ -847,9 +847,27 @@
           ready = true;
           downloadView = watchDownloads(window, privateMode, send);
           downloadView.ready.catch(log);
+          if (AppConstants.platform === "win" && !privateMode) {
+            const { watchUpdates } = ChromeUtils.importESModule(
+              base + "updates.sys.mjs",
+            );
+            updateView = watchUpdates(window, send, () => store.state.prefs);
+          }
           for (const tab of [...gBrowser.tabs])
             if (tab !== home && !ids.has(tab)) adopt(tab, tab !== initialTab);
           break;
+        case "update": {
+          if (!updateView) return "unavailable";
+          if (a !== "restart") return updateView.command(a);
+          const check = await updateView.canRestart();
+          if (check !== "ok") return check;
+          // A cancelled beforeunload prompt must leave the current session running.
+          const restart = () => launch(["--update-restart"]);
+          window.addEventListener("unload", restart, { once: true });
+          window.close();
+          if (!window.closed) window.removeEventListener("unload", restart);
+          return "ok";
+        }
         case "save":
           if (a === "prefs") {
             if (b.theme === "system" && appearance.theme !== "system")
@@ -1005,6 +1023,7 @@
         port.close();
         store?.close();
         downloadView?.close();
+        updateView?.close();
         gBrowser.removeTabsProgressListener(progress);
       },
       { once: true },

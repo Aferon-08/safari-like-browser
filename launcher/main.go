@@ -86,6 +86,10 @@ func main() {
 		id = idx.Last
 	}
 	args := os.Args[1:]
+	if len(args) > 0 && (args[0] == "--update-check" || args[0] == "--update-download" || args[0] == "--update-cancel") {
+		runUpdateCommand(filepath.Dir(file), args)
+		return
+	}
 	if len(args) == 2 && args[0] == "--profile" && allowed.MatchString(args[1]) {
 		for _, p := range idx.Profiles {
 			if p.ID == args[1] {
@@ -101,6 +105,9 @@ func main() {
 		verb, _ := syscall.UTF16PtrFromString("open")
 		dest, _ := syscall.UTF16PtrFromString("ms-settings:defaultapps?registeredAppUser=Lume")
 		syscall.NewLazyDLL("shell32.dll").NewProc("ShellExecuteW").Call(0, uintptr(unsafe.Pointer(verb)), uintptr(unsafe.Pointer(dest)), 0, 0, 1)
+		return
+	}
+	if onLaunch(filepath.Dir(file), dir, args) {
 		return
 	}
 	// XRE only consumes -app in the first position. Otherwise the browser

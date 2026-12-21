@@ -489,6 +489,7 @@ const preferences = (() => {
             more("all", "SlidersHorizontal", "Все настройки Firefox"),
             link("licenses", "FileText", "Лицензии компонентов"),
           ) +
+          updates.section(groupBox, sw) +
           groupBox(
             "Сочетания клавиш",
             ...[
@@ -543,10 +544,10 @@ const preferences = (() => {
         .find((b) => (key ? b.dataset.do === key : b.dataset.pref === select))
         ?.focus({ preventScroll: true });
   }
-  function open() {
+  function open(initial = "general") {
     dismiss();
     query = "";
-    section = "general";
+    section = initial;
     call("options").then((options) => {
       if (JSON.stringify(env.options) !== JSON.stringify(options)) {
         env.options = options;

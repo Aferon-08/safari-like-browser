@@ -243,6 +243,7 @@ def prepare(source, out, dev=False):
             "index.html",
             "liquid.js",
             "browser.js",
+            "updates.js",
             "downloads.js",
             "downloads.css",
             "sidebar.js",

@@ -23,6 +23,8 @@ async function build() {
       "-o",
       main,
       "launcher/main.go",
+      "launcher/releases.go",
+      "launcher/update_windows.go",
     ],
     {
       stdio: "inherit",

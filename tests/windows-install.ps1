@@ -21,7 +21,7 @@ function Install-LumeTestBuild {
     foreach ($file in $exe, $uninstall, $menuLink, $key, $client, $progid) {
         if (!(Test-Path $file)) { throw "Missing $file" }
     }
-    if ((Get-ItemProperty $key).DisplayVersion -ne '2.4.1') { throw 'Incorrect installed version' }
+    if ((Get-ItemProperty $key).DisplayVersion -ne '2.5.0') { throw 'Incorrect installed version' }
     $urls = Get-ItemProperty "$client\Capabilities\URLAssociations"
     if ($urls.http -ne 'LumeURL' -or $urls.https -ne 'LumeURL' -or
         (Get-ItemProperty $registration).Lume -ne 'Software\Clients\StartMenuInternet\Lume\Capabilities' -or
@@ -81,7 +81,7 @@ try {
     Start-Sleep -Seconds 2
     if ((Get-FileHash $state).Hash -ne $legacyHash -or !(Test-Path $newState)) { throw 'Failed profile migration' }
     $stamp = Get-Content (Join-Path $newDir 'lume-build') -Raw
-    if ($stamp -notlike '2.4.1 *' -or ((Test-Path $stale) -and (Get-FileHash $stale).Hash -eq $oldScript)) {
+    if ($stamp -notlike '2.5.0 *' -or ((Test-Path $stale) -and (Get-FileHash $stale).Hash -eq $oldScript)) {
         throw 'Stale browser code after upgrade'
     }
     Write-Host 'PASS Windows Gecko launch, script cache refresh, migration, navigation and JavaScript'
@@ -198,6 +198,41 @@ public static class LumeCaption {
         Start-Sleep -Seconds 1
     }
     Write-Host 'PASS two restarts with competing restore settings, stable tabs and overlay scrollbar'
+    # Build a disposable earlier launcher with only the HTTP transport replaced.
+    # Feed the exact verified setup from this workflow into the real updater.
+    $fixtureDir = New-Item -ItemType Directory -Path '.\update-fixture'
+    Copy-Item -Path 'launcher\main.go','launcher\releases.go','launcher\update_windows.go','tests\update_fixture.go' -Destination $fixtureDir.FullName
+    $oldLauncher = Join-Path $fixtureDir.FullName 'previous.exe'
+    Push-Location $fixtureDir.FullName
+    try {
+        go build -tags lume_fixture -trimpath '-ldflags=-s -w -H=windowsgui -X main.version=2.4.1' -o $oldLauncher main.go releases.go update_windows.go update_fixture.go
+        if ($LASTEXITCODE) { throw 'Failed to build disposable launcher' }
+    } finally {
+        Pop-Location
+    }
+    $env:LUME_TEST_SETUP = $installer
+    $env:LUME_TEST_VERSION = (Get-ItemProperty $key).DisplayVersion
+    $env:LUME_TEST_SHA = (Get-FileHash $installer).Hash
+    $original = (Get-FileHash $exe).Hash
+    Copy-Item -Force $oldLauncher $exe
+    $preferences = Get-Content $newState -Raw | ConvertFrom-Json
+    $preferences | Add-Member -Force -MemberType NoteProperty -Name prefs -Value @{autoUpdate=$true; checkUpdates=$true}
+    $preferences | ConvertTo-Json -Depth 40 | Set-Content -Encoding utf8NoBOM $newState
+    Start-Process -FilePath $exe
+    for ($i=0; $i -lt 100; $i++) {
+        Start-Sleep -Seconds 1
+        $browser = Get-Process -Name 'Lume' -ErrorAction SilentlyContinue | Where-Object {
+            $_.Path -eq $engine -and $_.MainWindowHandle -ne [IntPtr]::Zero -and $_.MainWindowTitle -like 'External Lume OK*'
+        } | Select-Object -First 1
+        if ($browser) { break }
+    }
+    if (!$browser -or (Get-FileHash $exe).Hash -ne $original) { throw 'Automatic update did not install and relaunch the expected binary' }
+    Start-Sleep -Seconds 3
+    $updated = (Get-Content $newState -Raw | ConvertFrom-Json)
+    if (!$updated.prefs.autoUpdate -or $updated.session.active -ne $session.active -or ($updated.session.items.url -join ',') -ne ($session.items.url -join ',')) { throw 'Profile changed after auto-update' }
+    if (!$browser.CloseMainWindow() -or !$browser.WaitForExit(20000)) { throw 'Could not close updated browser' }
+    Start-Sleep -Seconds 2
+    Write-Host 'PASS automatic update with verified installer, browser relaunch, preserved preferences and tabs'
 } finally {
     Stop-Process -Id $server.Id -ErrorAction SilentlyContinue
 }
