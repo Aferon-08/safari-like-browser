@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="222" height="44" viewBox="0 0 222 44" role="img" aria-label="Скачать для Windows">
+  <defs>
+    <linearGradient id="blue" x2="0" y2="1">
+      <stop stop-color="#178bff"/><stop offset="1" stop-color="#005ad9"/>
+    </linearGradient>
+  </defs>
+  <rect x=".5" y=".5" width="221" height="43" rx="21.5" fill="url(#blue)" stroke="#0465d4"/>
+  <rect x="1.5" y="1.5" width="219" height="41" rx="20.5" fill="none" stroke="#fff" stroke-opacity=".22"/>
+  <g fill="#fff">
+    <path d="M21 13h8.4v8.4H21zm9.6 0H39v8.4h-8.4zM21 22.6h8.4V31H21zm9.6 0H39V31h-8.4z"/>
+    <text x="124" y="27.2" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="14.5" font-weight="bold">Скачать для Windows</text>
+  </g>
+</svg>
